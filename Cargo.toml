@@ -1,5 +1,6 @@
 [workspace]
-members = ["kernel"]
+members = ["kernel", "userspace"]
+default-members = ["kernel"]
 resolver = "3"
 
 [profile.release]
