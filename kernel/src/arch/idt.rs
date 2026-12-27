@@ -1,5 +1,6 @@
-use crate::arch::trap::{KEYBOARD_VECTOR, TIMER_VECTOR, YIELD_VECTOR};
+use crate::arch::trap::{KEYBOARD_VECTOR, SYS_VECTOR, TIMER_VECTOR, YIELD_VECTOR};
 use spin::Once;
+use x86_64::PrivilegeLevel;
 use x86_64::VirtAddr;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 
@@ -9,6 +10,7 @@ unsafe extern "C" {
     fn trap_timer();
     fn trap_keyboard();
     fn trap_yield();
+    fn trap_syscall();
 }
 
 extern "x86-interrupt" fn breakpoint_handler(_frame: InterruptStackFrame) {
@@ -56,7 +58,11 @@ pub fn init() {
             table[KEYBOARD_VECTOR]
                 .set_handler_addr(VirtAddr::new(trap_keyboard as *const () as usize as u64));
             table[YIELD_VECTOR]
-                .set_handler_addr(VirtAddr::new(trap_yield as *const () as usize as u64));
+                .set_handler_addr(VirtAddr::new(trap_yield as *const () as usize as u64))
+                .set_privilege_level(PrivilegeLevel::Ring3);
+            table[SYS_VECTOR]
+                .set_handler_addr(VirtAddr::new(trap_syscall as *const () as usize as u64))
+                .set_privilege_level(PrivilegeLevel::Ring3);
         }
         table
     });

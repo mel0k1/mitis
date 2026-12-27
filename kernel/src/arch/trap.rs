@@ -5,10 +5,16 @@ use crate::task;
 pub const TIMER_VECTOR: u8 = 0x20;
 pub const KEYBOARD_VECTOR: u8 = 0x21;
 pub const YIELD_VECTOR: u8 = 0x81;
+pub const SYS_VECTOR: u8 = 0x80;
+
+pub const FRAME_RAX: usize = 14;
+pub const FRAME_RDI: usize = 9;
+pub const FRAME_MESSAGE: [usize; 4] = [10, 11, 12, 7];
 
 const TIMER_CODE: u64 = TIMER_VECTOR as u64;
 const KEYBOARD_CODE: u64 = KEYBOARD_VECTOR as u64;
 const YIELD_CODE: u64 = YIELD_VECTOR as u64;
+const SYS_CODE: u64 = SYS_VECTOR as u64;
 
 #[repr(C)]
 struct Frame {
@@ -51,6 +57,11 @@ core::arch::global_asm!(
     ".globl trap_yield",
     "trap_yield:",
     "    push {yield_vector}",
+    "    jmp trap_common",
+    ".p2align 4",
+    ".globl trap_syscall",
+    "trap_syscall:",
+    "    push {syscall_vector}",
     "    jmp trap_common",
     ".p2align 4",
     "trap_common:",
@@ -114,6 +125,7 @@ core::arch::global_asm!(
     timer_vector = const TIMER_VECTOR,
     keyboard_vector = const KEYBOARD_VECTOR,
     yield_vector = const YIELD_VECTOR,
+    syscall_vector = const SYS_VECTOR,
 );
 
 unsafe extern "C" {
@@ -134,6 +146,7 @@ extern "C" fn dispatch(frame_ptr: *mut Frame) -> usize {
             frame_ptr as usize
         }
         YIELD_CODE => task::switch(frame_ptr as usize),
+        SYS_CODE => task::syscall(frame_ptr as usize),
         other => {
             println!("[trap] unexpected vector {:#x} at {:#x}", other, frame.rip);
             cpu::halt()
