@@ -33,6 +33,12 @@ jobs:
           grep -q "mitis 0.1.0" serial.log
           grep -q "\[paging\] self-test ok" serial.log
           grep -q "mitis>" serial.log
+          grep -q "\[pulse\] done" serial.log
+          grep -q "\[t1\] done" serial.log
+          grep -q "\[t2\] done" serial.log
+          grep -q "\[t1\] 2" serial.log
+          grep -q "\[tasks\] 2 alive" serial.log
+          grep -q "id 1 shell normal ready" serial.log
       - name: artifacts
         if: always()
         uses: actions/upload-artifact@v4
