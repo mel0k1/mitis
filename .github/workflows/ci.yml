@@ -1,29 +1,26 @@
 name: ci
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
 
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --release -- -D warnings
-      - run: cargo build --release
-
-  boot:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-      - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update
-      - run: sudo apt-get install -y qemu-system-x86 xorriso
-      - run: make iso
-      - run: timeout 60 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -serial file:serial.log -display none -no-reboot || true
-      - run: cat serial.log
-      - run: grep -q "mitis 0.1.0" serial.log
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: build
+        run: cargo build --release
+      - name: deps
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 xorriso
+      - name: image
+        run: make iso
+      - name: smoke
+        run: |
+          timeout 90 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -serial stdio -display none -no-reboot > serial.log || true
+          grep -q "mitis 0.1.0" serial.log
+          grep -q "mitis>" serial.log
