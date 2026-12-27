@@ -12,6 +12,7 @@ mod font;
 mod memory;
 mod shell;
 mod task;
+mod user;
 
 use core::panic::PanicInfo;
 
@@ -41,6 +42,7 @@ pub extern "C" fn _start() -> ! {
     task::spawn("t2", task::Priority::Normal, demo::ticker_b);
     task::spawn("mon", task::Priority::Normal, demo::monitor);
     task::spawn("server", task::Priority::Normal, demo::server);
+    task::spawn("root", task::Priority::Normal, demo::root);
     task::spawn("idle", task::Priority::Idle, demo::idle);
     task::start()
 }
