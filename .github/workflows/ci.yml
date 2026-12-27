@@ -37,8 +37,16 @@ jobs:
           grep -q "\[t1\] done" serial.log
           grep -q "\[t2\] done" serial.log
           grep -q "\[t1\] 2" serial.log
-          grep -q "\[tasks\] 2 alive" serial.log
+          grep -q "\[tasks\] 5 alive" serial.log
           grep -q "id 1 shell normal ready" serial.log
+          grep -q "\[server\] cap 0 send|recv" serial.log
+          grep -q "\[client\] cap 0 send" serial.log
+          grep -q "\[client\] recv denied as expected" serial.log
+          grep -q "\[client\] alien slot denied as expected" serial.log
+          grep -q "server normal blocked" serial.log
+          grep -q "\[server\] got 6 from client" serial.log
+          grep -q "\[server\] done" serial.log
+          grep -q "\[client\] done" serial.log
       - name: artifacts
         if: always()
         uses: actions/upload-artifact@v4
