@@ -19,11 +19,12 @@ $(LIMINE_DIR)/limine: $(LIMINE_DIR)/Makefile
 	make -C $(LIMINE_DIR)
 
 $(ISO): kernel $(LIMINE_DIR)/limine
-	mkdir -p build/iso/boot/kernels build/iso/boot/limine dist
+	mkdir -p build/iso/boot/kernels build/iso/boot/limine build/iso/EFI/BOOT dist
 	cp $(KERNEL) build/iso/boot/kernels/mitis
-	cp limine.conf build/iso/boot/limine.conf
+	cp limine.conf build/iso/boot/limine/limine.conf
 	cp $(LIMINE_DIR)/limine-bios.sys $(LIMINE_DIR)/limine-bios-cd.bin $(LIMINE_DIR)/limine-uefi-cd.bin build/iso/boot/limine/
-	xorriso -as mkisofs -b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table --efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label build/iso -o $(ISO)
+	cp $(LIMINE_DIR)/BOOTX64.EFI $(LIMINE_DIR)/BOOTIA32.EFI build/iso/EFI/BOOT/
+	xorriso -as mkisofs -R -r -J -b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table --efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label build/iso -o $(ISO)
 	$(LIMINE_DIR)/limine bios-install $(ISO)
 
 run: iso

@@ -197,7 +197,7 @@ pub fn clear() {
 }
 
 pub fn panic_log(info: &PanicInfo) {
-    serial::write_fmt(format_args!("\npanic: {}\n", info));
+    serial::panic_write(format_args!("\npanic: {}\n", info));
     let mut guard = CONSOLE.try_lock();
     if let Some(console) = guard.as_mut().and_then(|slot| slot.as_mut()) {
         let _ = console.write_fmt(format_args!("\npanic: {}\n", info));

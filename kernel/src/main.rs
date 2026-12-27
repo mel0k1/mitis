@@ -19,9 +19,15 @@ fn on_panic(info: &PanicInfo) -> ! {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
-    boot::init();
     arch::serial::init();
+    println!("[boot] serial up");
+    boot::init();
     console::init();
+    println!(
+        "[boot] usable regions {} framebuffer {}",
+        boot::info().region_count,
+        boot::info().framebuffer.is_some()
+    );
     memory::init();
     arch::init();
     println!("mitis 0.1.0");

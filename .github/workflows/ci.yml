@@ -22,5 +22,6 @@ jobs:
       - name: smoke
         run: |
           timeout 90 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -serial stdio -display none -no-reboot > serial.log || true
+          cat serial.log
           grep -q "mitis 0.1.0" serial.log
           grep -q "mitis>" serial.log
