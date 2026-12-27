@@ -1,8 +1,15 @@
-use crate::arch::{keyboard, pic, pit};
+use crate::arch::trap::{KEYBOARD_VECTOR, TIMER_VECTOR, YIELD_VECTOR};
 use spin::Once;
+use x86_64::VirtAddr;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 
 static IDT: Once<InterruptDescriptorTable> = Once::new();
+
+unsafe extern "C" {
+    fn trap_timer();
+    fn trap_keyboard();
+    fn trap_yield();
+}
 
 extern "x86-interrupt" fn breakpoint_handler(_frame: InterruptStackFrame) {
     crate::println!("[idt] breakpoint caught");
@@ -31,16 +38,6 @@ extern "x86-interrupt" fn double_fault_handler(_frame: InterruptStackFrame, _cod
     crate::arch::cpu::halt();
 }
 
-extern "x86-interrupt" fn timer_handler(_frame: InterruptStackFrame) {
-    pit::tick();
-    pic::end_of_interrupt(0);
-}
-
-extern "x86-interrupt" fn keyboard_handler(_frame: InterruptStackFrame) {
-    keyboard::on_irq();
-    pic::end_of_interrupt(1);
-}
-
 pub fn init() {
     let idt = IDT.call_once(|| {
         let mut table = InterruptDescriptorTable::new();
@@ -54,9 +51,13 @@ pub fn init() {
                 .double_fault
                 .set_handler_fn(double_fault_handler)
                 .set_stack_index(0);
+            table[TIMER_VECTOR]
+                .set_handler_addr(VirtAddr::new(trap_timer as *const () as usize as u64));
+            table[KEYBOARD_VECTOR]
+                .set_handler_addr(VirtAddr::new(trap_keyboard as *const () as usize as u64));
+            table[YIELD_VECTOR]
+                .set_handler_addr(VirtAddr::new(trap_yield as *const () as usize as u64));
         }
-        table[0x20].set_handler_fn(timer_handler);
-        table[0x21].set_handler_fn(keyboard_handler);
         table
     });
     idt.load();

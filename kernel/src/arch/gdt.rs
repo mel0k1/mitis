@@ -25,6 +25,14 @@ struct Selectors {
     tss: SegmentSelector,
 }
 
+pub fn kernel_code() -> u16 {
+    GDT.get().expect("gdt was not initialized").1.code.0
+}
+
+pub fn kernel_data() -> u16 {
+    GDT.get().expect("gdt was not initialized").1.data.0
+}
+
 pub fn init() {
     let tss = TSS.call_once(|| {
         let mut tss = TaskStateSegment::new();
