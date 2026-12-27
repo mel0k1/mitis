@@ -2,12 +2,16 @@
 #![no_main]
 #![feature(abi_x86_interrupt)]
 
+mod arch;
 mod boot;
+mod console;
+mod font;
 
 use core::panic::PanicInfo;
 
 #[panic_handler]
-fn on_panic(_info: &PanicInfo) -> ! {
+fn on_panic(info: &PanicInfo) -> ! {
+    console::panic_log(info);
     loop {
         x86_64::instructions::hlt();
     }
@@ -16,6 +20,9 @@ fn on_panic(_info: &PanicInfo) -> ! {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     boot::init();
+    arch::serial::init();
+    console::init();
+    println!("mitis 0.1.0");
     loop {
         x86_64::instructions::hlt();
     }
