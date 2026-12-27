@@ -1,9 +1,14 @@
+extern crate alloc;
+
 use crate::boot::{MAX_REGIONS, info};
+use alloc::vec::Vec;
 use spin::Mutex;
 use x86_64::PhysAddr;
 
 const PAGE_SIZE: u64 = 4096;
 const HUGE_PAGE_SIZE: u64 = 2 * 1024 * 1024;
+
+static FREE_FRAMES: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
 struct FrameAllocator {
     regions: [(u64, u64); MAX_REGIONS],
@@ -60,7 +65,14 @@ pub fn init() {
 }
 
 pub fn alloc_frame() -> Option<PhysAddr> {
+    if let Some(addr) = FREE_FRAMES.lock().pop() {
+        return Some(PhysAddr::new(addr));
+    }
     FRAMES.lock().take(PAGE_SIZE, PAGE_SIZE).map(PhysAddr::new)
+}
+
+pub fn free_frame(addr: PhysAddr) {
+    FREE_FRAMES.lock().push(addr.as_u64());
 }
 
 pub fn alloc_huge_frame() -> Option<PhysAddr> {

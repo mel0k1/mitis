@@ -6,7 +6,6 @@ use linked_list_allocator::LockedHeap;
 static HEAP: LockedHeap = LockedHeap::empty();
 
 pub fn init() {
-    paging::map_heap();
     unsafe {
         HEAP.lock()
             .init(paging::HEAP_BASE as *mut u8, paging::HEAP_SIZE as usize);
