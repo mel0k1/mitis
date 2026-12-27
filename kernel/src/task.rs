@@ -1,5 +1,3 @@
-extern crate alloc;
-
 use crate::arch::gdt;
 use crate::arch::trap;
 use crate::println;
@@ -9,7 +7,12 @@ use core::arch::asm;
 use spin::Mutex;
 use x86_64::instructions::interrupts::without_interrupts;
 
-const PRIORITY_LEVELS: usize = 2;
+pub mod ipc;
+
+use ipc::Capability;
+use ipc::Message;
+
+const PRIORITY_LEVELS: usize = 3;
 const SLICE_TICKS: u64 = 5;
 const STACK_SIZE: usize = 64 * 1024;
 const FRAME_QWORDS: usize = 21;
@@ -20,6 +23,7 @@ const INITIAL_RFLAGS: u64 = 0x202;
 pub enum Priority {
     High = 0,
     Normal = 1,
+    Idle = 2,
 }
 
 impl Priority {
@@ -27,6 +31,7 @@ impl Priority {
         match self {
             Priority::High => "high",
             Priority::Normal => "normal",
+            Priority::Idle => "idle",
         }
     }
 }
@@ -35,6 +40,7 @@ impl Priority {
 pub enum State {
     Ready,
     Running,
+    Blocked,
     Finished,
 }
 
@@ -43,6 +49,7 @@ impl State {
         match self {
             State::Ready => "ready",
             State::Running => "running",
+            State::Blocked => "blocked",
             State::Finished => "finished",
         }
     }
@@ -59,6 +66,9 @@ pub struct Task {
     stack: Vec<u8>,
     slice_used: u64,
     used_ticks: u64,
+    caps: Vec<Option<Capability>>,
+    ipc_message: Message,
+    ipc_wait: Option<(usize, ParkKind)>,
 }
 
 pub struct TaskInfo {
@@ -69,16 +79,35 @@ pub struct TaskInfo {
     pub cpu_ms: u64,
 }
 
+enum ParkKind {
+    Sender,
+    Receiver,
+}
+
+struct Endpoint {
+    senders: VecDeque<Task>,
+    receivers: VecDeque<Task>,
+}
+
+impl Endpoint {
+    const EMPTY: Endpoint = Endpoint {
+        senders: VecDeque::new(),
+        receivers: VecDeque::new(),
+    };
+}
+
 struct Scheduler {
     current: Option<Task>,
     ready: [VecDeque<Task>; PRIORITY_LEVELS],
+    endpoints: Vec<Option<Endpoint>>,
     next_id: u64,
 }
 
 impl Scheduler {
     const EMPTY: Scheduler = Scheduler {
         current: None,
-        ready: [VecDeque::new(), VecDeque::new()],
+        ready: [VecDeque::new(), VecDeque::new(), VecDeque::new()],
+        endpoints: Vec::new(),
         next_id: 0,
     };
 }
@@ -86,9 +115,25 @@ impl Scheduler {
 static SCHEDULER: Mutex<Scheduler> = Mutex::new(Scheduler::EMPTY);
 
 pub fn spawn(name: &'static str, priority: Priority, entry: fn()) -> u64 {
+    spawn_with_caps(name, priority, entry, Vec::new())
+}
+
+pub fn spawn_with_caps(
+    name: &'static str,
+    priority: Priority,
+    entry: fn(),
+    caps: Vec<(usize, Capability)>,
+) -> u64 {
     without_interrupts(|| {
         let mut stack = alloc::vec![0u8; STACK_SIZE];
         let frame = synth_frame(&mut stack);
+        let mut space: Vec<Option<Capability>> = Vec::new();
+        for (slot, capability) in caps {
+            if space.len() <= slot {
+                space.resize(slot + 1, None);
+            }
+            space[slot] = Some(capability);
+        }
         let mut scheduler = SCHEDULER.lock();
         scheduler.next_id += 1;
         let id = scheduler.next_id;
@@ -102,6 +147,9 @@ pub fn spawn(name: &'static str, priority: Priority, entry: fn()) -> u64 {
             stack,
             slice_used: 0,
             used_ticks: 0,
+            caps: space,
+            ipc_message: [0; 4],
+            ipc_wait: None,
         });
         id
     })
@@ -181,35 +229,71 @@ pub fn tick(frame: usize) -> usize {
 
 pub fn switch(frame: usize) -> usize {
     let mut scheduler = SCHEDULER.lock();
-    let Some(current) = scheduler.current.as_mut() else {
-        return frame;
-    };
-    current.frame = frame;
-    let mut picked = None;
+    if let Some(mut current) = scheduler.current.take() {
+        current.frame = frame;
+        match current.ipc_wait.take() {
+            Some((index, ParkKind::Sender)) => {
+                let slot = scheduler.endpoints[index]
+                    .as_mut()
+                    .expect("missing endpoint");
+                if let Some(mut receiver) = slot.receivers.pop_front() {
+                    receiver.ipc_message = current.ipc_message;
+                    wake(receiver, &mut scheduler.ready);
+                    requeue(current, &mut scheduler.ready);
+                } else {
+                    current.state = State::Blocked;
+                    slot.senders.push_back(current);
+                }
+            }
+            Some((index, ParkKind::Receiver)) => {
+                let slot = scheduler.endpoints[index]
+                    .as_mut()
+                    .expect("missing endpoint");
+                if let Some(sender) = slot.senders.pop_front() {
+                    current.ipc_message = sender.ipc_message;
+                    wake(sender, &mut scheduler.ready);
+                    requeue(current, &mut scheduler.ready);
+                } else {
+                    current.state = State::Blocked;
+                    slot.receivers.push_back(current);
+                }
+            }
+            None => {
+                if current.state == State::Finished {
+                    drop(current);
+                } else {
+                    requeue(current, &mut scheduler.ready);
+                }
+            }
+        }
+    }
+    pick_next(&mut scheduler)
+}
+
+fn requeue(mut task: Task, ready: &mut [VecDeque<Task>; PRIORITY_LEVELS]) {
+    task.state = State::Ready;
+    let priority = task.priority;
+    ready[priority as usize].push_back(task);
+}
+
+fn wake(mut task: Task, ready: &mut [VecDeque<Task>; PRIORITY_LEVELS]) {
+    task.state = State::Ready;
+    task.slice_used = 0;
+    let priority = task.priority;
+    ready[priority as usize].push_back(task);
+}
+
+fn pick_next(scheduler: &mut Scheduler) -> usize {
     for queue in scheduler.ready.iter_mut() {
         if let Some(mut task) = queue.pop_front() {
             task.state = State::Running;
             task.slice_used = 0;
-            picked = Some(task);
-            break;
+            let frame = task.frame;
+            scheduler.current = Some(task);
+            return frame;
         }
     }
-    let Some(next) = picked else {
-        return frame;
-    };
-    let next_frame = next.frame;
-    let previous = scheduler
-        .current
-        .replace(next)
-        .expect("current task missing");
-    if previous.state == State::Finished {
-        drop(previous);
-    } else {
-        let mut previous = previous;
-        previous.state = State::Ready;
-        scheduler.ready[previous.priority as usize].push_back(previous);
-    }
-    next_frame
+    panic!("no runnable task");
 }
 
 pub fn yield_now() {
@@ -223,25 +307,31 @@ pub fn snapshot() -> Vec<TaskInfo> {
         let scheduler = SCHEDULER.lock();
         let mut tasks = Vec::new();
         if let Some(task) = &scheduler.current {
-            tasks.push(TaskInfo {
-                id: task.id,
-                name: task.name,
-                priority: task.priority,
-                state: State::Running,
-                cpu_ms: task.used_ticks * 10,
-            });
+            tasks.push(info_of(task));
         }
         for queue in &scheduler.ready {
             for task in queue {
-                tasks.push(TaskInfo {
-                    id: task.id,
-                    name: task.name,
-                    priority: task.priority,
-                    state: task.state,
-                    cpu_ms: task.used_ticks * 10,
-                });
+                tasks.push(info_of(task));
+            }
+        }
+        for endpoint in scheduler.endpoints.iter().flatten() {
+            for task in &endpoint.senders {
+                tasks.push(info_of(task));
+            }
+            for task in &endpoint.receivers {
+                tasks.push(info_of(task));
             }
         }
         tasks
     })
+}
+
+fn info_of(task: &Task) -> TaskInfo {
+    TaskInfo {
+        id: task.id,
+        name: task.name,
+        priority: task.priority,
+        state: task.state,
+        cpu_ms: task.used_ticks * 10,
+    }
 }
