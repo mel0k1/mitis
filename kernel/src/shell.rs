@@ -53,9 +53,10 @@ fn exec(command: &str) {
             println!("[tasks] {} alive", tasks.len());
             for info in tasks {
                 println!(
-                    "id {} {} {} {} {} ms",
+                    "id {} {} {} {} {} {} ms",
                     info.id,
                     info.name,
+                    task::Domain::name(info.domain),
                     task::Priority::name(info.priority),
                     task::State::name(info.state),
                     info.cpu_ms

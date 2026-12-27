@@ -2,7 +2,9 @@ use crate::arch::pit;
 use crate::println;
 use crate::task;
 use crate::task::ipc;
+use crate::user;
 use alloc::vec;
+use alloc::vec::Vec;
 use core::hint::spin_loop;
 
 const ROUNDS: u64 = 3;
@@ -32,9 +34,10 @@ pub fn monitor() {
     println!("[tasks] {} alive", tasks.len());
     for info in tasks {
         println!(
-            "id {} {} {} {} {} ms",
+            "id {} {} {} {} {} {} ms",
             info.id,
             info.name,
+            task::Domain::name(info.domain),
             task::Priority::name(info.priority),
             task::State::name(info.state),
             info.cpu_ms
@@ -106,6 +109,114 @@ pub fn client() {
         }
     }
     println!("[client] done");
+}
+
+pub fn root() {
+    let console = match ipc::create_endpoint() {
+        Ok(slot) => slot,
+        Err(error) => {
+            println!("[root] endpoint failed {:?}", error);
+            return;
+        }
+    };
+    let echo = match ipc::create_endpoint() {
+        Ok(slot) => slot,
+        Err(error) => {
+            println!("[root] endpoint failed {:?}", error);
+            return;
+        }
+    };
+    if let Err(error) = ipc::mint(2, console, ipc::Rights::RECV) {
+        println!("[root] console cap failed {:?}", error);
+        return;
+    }
+    if let Err(error) = ipc::mint(3, echo, ipc::Rights::SEND.union(ipc::Rights::RECV)) {
+        println!("[root] echo cap failed {:?}", error);
+        return;
+    }
+    if let Err(error) = ipc::mint(4, console, ipc::Rights::SEND) {
+        println!("[root] console send cap failed {:?}", error);
+        return;
+    }
+    let Ok(console_cap) = ipc::read_cap(2) else {
+        println!("[root] console cap missing");
+        return;
+    };
+    task::spawn_with_caps(
+        "console",
+        task::Priority::Normal,
+        console_server,
+        vec![(0, console_cap)],
+    );
+    let Ok(echo_cap) = ipc::read_cap(3) else {
+        println!("[root] echo cap missing");
+        return;
+    };
+    task::spawn_with_caps(
+        "echo",
+        task::Priority::Normal,
+        echo_server,
+        vec![(0, echo_cap)],
+    );
+    let Ok(console_send) = ipc::read_cap(4) else {
+        println!("[root] console send cap missing");
+        return;
+    };
+    let Ok(echo_full) = ipc::read_cap(1) else {
+        println!("[root] echo cap missing");
+        return;
+    };
+    match user::spawn(
+        "init",
+        user::INIT_ELF,
+        vec![(0, console_send), (1, echo_full)],
+    ) {
+        Ok(id) => println!("[root] init {} up", id),
+        Err(error) => println!("[root] init failed {}", error),
+    }
+    let _ = ipc::delete(2);
+    let _ = ipc::delete(3);
+    let _ = ipc::delete(4);
+    println!("[root] domains seeded");
+}
+
+pub fn console_server() {
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        match ipc::recv(0) {
+            Ok(message) => {
+                let byte = message[0] as u8;
+                if byte == 0 {
+                    println!("[console] {}", core::str::from_utf8(&line).unwrap_or("?"));
+                    line.clear();
+                } else {
+                    line.push(byte);
+                }
+            }
+            Err(error) => {
+                println!("[console] recv failed {:?}", error);
+                return;
+            }
+        }
+    }
+}
+
+pub fn echo_server() {
+    loop {
+        match ipc::recv(0) {
+            Ok(message) => {
+                println!("[echo] round {}", message[0]);
+                if let Err(error) = ipc::send(0, [message[0], 0, 0, 0]) {
+                    println!("[echo] reply failed {:?}", error);
+                    return;
+                }
+            }
+            Err(error) => {
+                println!("[echo] recv failed {:?}", error);
+                return;
+            }
+        }
+    }
 }
 
 pub fn idle() {
