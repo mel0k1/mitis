@@ -2,6 +2,8 @@
 #![no_main]
 #![feature(abi_x86_interrupt)]
 
+extern crate alloc;
+
 mod arch;
 mod boot;
 mod console;
@@ -38,5 +40,7 @@ pub extern "C" fn _start() -> ! {
     task::spawn("t1", task::Priority::Normal, demo::ticker_a);
     task::spawn("t2", task::Priority::Normal, demo::ticker_b);
     task::spawn("mon", task::Priority::Normal, demo::monitor);
+    task::spawn("server", task::Priority::Normal, demo::server);
+    task::spawn("idle", task::Priority::Idle, demo::idle);
     task::start()
 }
