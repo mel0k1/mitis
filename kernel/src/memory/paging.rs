@@ -14,6 +14,10 @@ fn link_flags() -> PageTableFlags {
     PageTableFlags::PRESENT | PageTableFlags::WRITABLE
 }
 
+fn user_link_flags() -> PageTableFlags {
+    link_flags() | PageTableFlags::USER_ACCESSIBLE
+}
+
 fn leaf_flags() -> PageTableFlags {
     link_flags() | PageTableFlags::HUGE_PAGE
 }
@@ -53,11 +57,15 @@ fn root() -> &'static mut PageTable {
     table_at(Cr3::read().0.start_address())
 }
 
-fn ensure_child(table: &mut PageTable, index: usize) -> &'static mut PageTable {
+fn ensure_child(
+    table: &mut PageTable,
+    index: usize,
+    link: PageTableFlags,
+) -> &'static mut PageTable {
     if !table[index].flags().contains(PageTableFlags::PRESENT) {
         let child = alloc_frame().expect("no frame for a page table");
         zero_frame(child);
-        table[index].set_addr(child, link_flags());
+        table[index].set_addr(child, link);
     }
     table_at(table[index].addr())
 }
@@ -100,9 +108,18 @@ fn map_heap_into(root_table: &mut PageTable) {
 
 pub fn map_page(virt: u64, frame: PhysAddr, flags: PageTableFlags) {
     let i = indexes(virt);
-    let p3 = ensure_child(root(), i.p4);
-    let p2 = ensure_child(p3, i.p3);
-    let p1 = ensure_child(p2, i.p2);
+    let p3 = ensure_child(root(), i.p4, link_flags());
+    let p2 = ensure_child(p3, i.p3, link_flags());
+    let p1 = ensure_child(p2, i.p2, link_flags());
+    p1[i.p1].set_addr(frame, flags);
+    tlb::flush_all();
+}
+
+pub fn map_user_page(virt: u64, frame: PhysAddr, flags: PageTableFlags) {
+    let i = indexes(virt);
+    let p3 = ensure_child(root(), i.p4, user_link_flags());
+    let p2 = ensure_child(p3, i.p3, user_link_flags());
+    let p1 = ensure_child(p2, i.p2, user_link_flags());
     p1[i.p1].set_addr(frame, flags);
     tlb::flush_all();
 }
