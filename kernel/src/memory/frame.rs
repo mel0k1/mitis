@@ -1,5 +1,3 @@
-extern crate alloc;
-
 use crate::boot::{MAX_REGIONS, info};
 use alloc::vec::Vec;
 use spin::Mutex;
