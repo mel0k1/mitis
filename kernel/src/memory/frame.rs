@@ -1,0 +1,71 @@
+use crate::boot::{MAX_REGIONS, info};
+use spin::Mutex;
+use x86_64::PhysAddr;
+
+const PAGE_SIZE: u64 = 4096;
+const HUGE_PAGE_SIZE: u64 = 2 * 1024 * 1024;
+
+struct FrameAllocator {
+    regions: [(u64, u64); MAX_REGIONS],
+    count: usize,
+    current: usize,
+    next: u64,
+}
+
+impl FrameAllocator {
+    const EMPTY: FrameAllocator = FrameAllocator {
+        regions: [(0, 0); MAX_REGIONS],
+        count: 0,
+        current: 0,
+        next: 0,
+    };
+
+    fn take(&mut self, size: u64, align: u64) -> Option<u64> {
+        while self.current < self.count {
+            let (base, end) = self.regions[self.current];
+            if self.next < base {
+                self.next = base;
+            }
+            let candidate = align_up(self.next, align);
+            if candidate + size <= end {
+                self.next = candidate + size;
+                return Some(candidate);
+            }
+            self.current += 1;
+            if self.current < self.count {
+                self.next = self.regions[self.current].0;
+            }
+        }
+        None
+    }
+}
+
+fn align_up(value: u64, align: u64) -> u64 {
+    (value + align - 1) & !(align - 1)
+}
+
+static FRAMES: Mutex<FrameAllocator> = Mutex::new(FrameAllocator::EMPTY);
+
+pub fn init() {
+    let info = info();
+    let mut allocator = FrameAllocator::EMPTY;
+    for region in info.regions.iter().take(info.region_count) {
+        if allocator.count >= MAX_REGIONS {
+            break;
+        }
+        allocator.regions[allocator.count] = (region.base, region.base + region.length);
+        allocator.count += 1;
+    }
+    *FRAMES.lock() = allocator;
+}
+
+pub fn alloc_frame() -> Option<PhysAddr> {
+    FRAMES.lock().take(PAGE_SIZE, PAGE_SIZE).map(PhysAddr::new)
+}
+
+pub fn alloc_huge_frame() -> Option<PhysAddr> {
+    FRAMES
+        .lock()
+        .take(HUGE_PAGE_SIZE, HUGE_PAGE_SIZE)
+        .map(PhysAddr::new)
+}

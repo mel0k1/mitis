@@ -6,6 +6,7 @@ mod arch;
 mod boot;
 mod console;
 mod font;
+mod memory;
 
 use core::panic::PanicInfo;
 
@@ -23,6 +24,7 @@ pub extern "C" fn _start() -> ! {
     arch::serial::init();
     console::init();
     println!("mitis 0.1.0");
+    memory::init();
     arch::init();
     loop {
         x86_64::instructions::hlt();
