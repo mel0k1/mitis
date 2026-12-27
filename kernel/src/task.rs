@@ -55,13 +55,30 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Domain {
+    Kernel,
+    User,
+}
+
+impl Domain {
+    pub fn name(self) -> &'static str {
+        match self {
+            Domain::Kernel => "kernel",
+            Domain::User => "user",
+        }
+    }
+}
+
 pub struct Task {
     pub id: u64,
     pub name: &'static str,
     pub priority: Priority,
     pub state: State,
+    pub domain: Domain,
     frame: usize,
     entry: fn(),
+    kstack_top: usize,
     #[allow(dead_code)]
     stack: Vec<u8>,
     slice_used: u64,
@@ -76,6 +93,7 @@ pub struct TaskInfo {
     pub name: &'static str,
     pub priority: Priority,
     pub state: State,
+    pub domain: Domain,
     pub cpu_ms: u64,
 }
 
@@ -127,13 +145,7 @@ pub fn spawn_with_caps(
     without_interrupts(|| {
         let mut stack = alloc::vec![0u8; STACK_SIZE];
         let frame = synth_frame(&mut stack);
-        let mut space: Vec<Option<Capability>> = Vec::new();
-        for (slot, capability) in caps {
-            if space.len() <= slot {
-                space.resize(slot + 1, None);
-            }
-            space[slot] = Some(capability);
-        }
+        let kstack_top = stack.as_ptr() as usize + STACK_SIZE;
         let mut scheduler = SCHEDULER.lock();
         scheduler.next_id += 1;
         let id = scheduler.next_id;
@@ -142,17 +154,67 @@ pub fn spawn_with_caps(
             name,
             priority,
             state: State::Ready,
+            domain: Domain::Kernel,
             frame,
             entry,
+            kstack_top,
             stack,
             slice_used: 0,
             used_ticks: 0,
-            caps: space,
+            caps: cspace(&caps),
             ipc_message: [0; 4],
             ipc_wait: None,
         });
         id
     })
+}
+
+pub fn spawn_user(
+    name: &'static str,
+    entry: usize,
+    stack_top: usize,
+    caps: Vec<(usize, Capability)>,
+) -> u64 {
+    without_interrupts(|| {
+        let mut stack = alloc::vec![0u8; STACK_SIZE];
+        let frame = synth_user_frame(&mut stack, entry, stack_top);
+        let kstack_top = stack.as_ptr() as usize + STACK_SIZE;
+        let mut scheduler = SCHEDULER.lock();
+        scheduler.next_id += 1;
+        let id = scheduler.next_id;
+        scheduler.ready[Priority::Normal as usize].push_back(Task {
+            id,
+            name,
+            priority: Priority::Normal,
+            state: State::Ready,
+            domain: Domain::User,
+            frame,
+            entry: dead_entry,
+            kstack_top,
+            stack,
+            slice_used: 0,
+            used_ticks: 0,
+            caps: cspace(&caps),
+            ipc_message: [0; 4],
+            ipc_wait: None,
+        });
+        id
+    })
+}
+
+fn cspace(caps: &[(usize, Capability)]) -> Vec<Option<Capability>> {
+    let mut space: Vec<Option<Capability>> = Vec::new();
+    for (slot, capability) in caps {
+        if space.len() <= *slot {
+            space.resize(*slot + 1, None);
+        }
+        space[*slot] = Some(*capability);
+    }
+    space
+}
+
+fn dead_entry() {
+    crate::arch::cpu::halt();
 }
 
 fn synth_frame(stack: &mut [u8]) -> usize {
@@ -166,6 +228,24 @@ fn synth_frame(stack: &mut [u8]) -> usize {
     words[18] = INITIAL_RFLAGS;
     words[19] = frame as u64;
     words[20] = u64::from(gdt::kernel_data());
+    for (index, word) in words.iter().enumerate() {
+        let slot = offset + index * 8;
+        stack[slot..slot + 8].copy_from_slice(&word.to_ne_bytes());
+    }
+    frame
+}
+
+fn synth_user_frame(stack: &mut [u8], entry: usize, stack_top: usize) -> usize {
+    let base = stack.as_ptr() as usize;
+    let top = (base + stack.len()) & !0xf;
+    let frame = top - FRAME_SIZE;
+    let offset = frame - base;
+    let mut words = [0u64; FRAME_QWORDS];
+    words[16] = entry as u64;
+    words[17] = u64::from(gdt::user_code());
+    words[18] = INITIAL_RFLAGS;
+    words[19] = stack_top as u64;
+    words[20] = u64::from(gdt::user_data());
     for (index, word) in words.iter().enumerate() {
         let slot = offset + index * 8;
         stack[slot..slot + 8].copy_from_slice(&word.to_ne_bytes());
@@ -277,10 +357,25 @@ fn requeue(mut task: Task, ready: &mut [VecDeque<Task>; PRIORITY_LEVELS]) {
 }
 
 fn wake(mut task: Task, ready: &mut [VecDeque<Task>; PRIORITY_LEVELS]) {
+    if task.domain == Domain::User {
+        for (slot, index) in trap::FRAME_MESSAGE.iter().enumerate() {
+            write_frame_word(task.frame, *index, task.ipc_message[slot]);
+        }
+    }
     task.state = State::Ready;
     task.slice_used = 0;
     let priority = task.priority;
     ready[priority as usize].push_back(task);
+}
+
+fn write_frame_word(frame: usize, index: usize, word: u64) {
+    unsafe {
+        ((frame + index * 8) as *mut u64).write_volatile(word);
+    }
+}
+
+fn frame_word(frame: usize, index: usize) -> u64 {
+    unsafe { ((frame + index * 8) as *const u64).read() }
 }
 
 fn pick_next(scheduler: &mut Scheduler) -> usize {
@@ -288,12 +383,62 @@ fn pick_next(scheduler: &mut Scheduler) -> usize {
         if let Some(mut task) = queue.pop_front() {
             task.state = State::Running;
             task.slice_used = 0;
+            if task.domain == Domain::User {
+                gdt::set_privilege_stack(task.kstack_top as u64);
+            }
             let frame = task.frame;
             scheduler.current = Some(task);
             return frame;
         }
     }
     panic!("no runnable task");
+}
+
+pub const SYS_EXIT: u64 = 0;
+pub const SYS_SEND: u64 = 1;
+pub const SYS_RECV: u64 = 2;
+const ERR_BAD_OP: u64 = 4;
+
+pub fn syscall(frame: usize) -> usize {
+    let op = frame_word(frame, trap::FRAME_RAX);
+    let slot = frame_word(frame, trap::FRAME_RDI) as usize;
+    match op {
+        SYS_EXIT => {
+            without_interrupts(|| {
+                if let Some(task) = SCHEDULER.lock().current.as_mut() {
+                    task.state = State::Finished;
+                }
+            });
+            switch(frame)
+        }
+        SYS_SEND => resolve(frame, ipc::arm_send(slot, message_from_frame(frame))),
+        SYS_RECV => resolve(frame, ipc::arm_recv(slot)),
+        _ => {
+            write_frame_word(frame, trap::FRAME_RAX, ERR_BAD_OP);
+            frame
+        }
+    }
+}
+
+fn resolve(frame: usize, armed: Result<(), ipc::IpcError>) -> usize {
+    match armed {
+        Ok(()) => {
+            write_frame_word(frame, trap::FRAME_RAX, 0);
+            switch(frame)
+        }
+        Err(error) => {
+            write_frame_word(frame, trap::FRAME_RAX, ipc::error_code(error));
+            frame
+        }
+    }
+}
+
+fn message_from_frame(frame: usize) -> Message {
+    let mut message = [0u64; 4];
+    for (slot, index) in trap::FRAME_MESSAGE.iter().enumerate() {
+        message[slot] = frame_word(frame, *index);
+    }
+    message
 }
 
 pub fn yield_now() {
@@ -332,6 +477,7 @@ fn info_of(task: &Task) -> TaskInfo {
         name: task.name,
         priority: task.priority,
         state: task.state,
+        domain: task.domain,
         cpu_ms: task.used_ticks * 10,
     }
 }

@@ -135,8 +135,16 @@ pub fn read_cap(slot: usize) -> Result<Capability, IpcError> {
     })
 }
 
-pub fn send(slot: usize, message: Message) -> Result<(), IpcError> {
-    let armed = without_interrupts(|| {
+pub fn error_code(error: IpcError) -> u64 {
+    match error {
+        IpcError::BadSlot => 1,
+        IpcError::NoRights => 2,
+        IpcError::NotATask => 3,
+    }
+}
+
+pub(super) fn arm_send(slot: usize, message: Message) -> Result<(), IpcError> {
+    without_interrupts(|| {
         let mut scheduler = SCHEDULER.lock();
         let current = scheduler.current.as_mut().ok_or(IpcError::NotATask)?;
         let cap = current
@@ -152,15 +160,11 @@ pub fn send(slot: usize, message: Message) -> Result<(), IpcError> {
         current.ipc_message = message;
         current.ipc_wait = Some((index, ParkKind::Sender));
         Ok(())
-    });
-    if armed.is_ok() {
-        yield_now();
-    }
-    armed
+    })
 }
 
-pub fn recv(slot: usize) -> Result<Message, IpcError> {
-    let armed = without_interrupts(|| {
+pub(super) fn arm_recv(slot: usize) -> Result<(), IpcError> {
+    without_interrupts(|| {
         let mut scheduler = SCHEDULER.lock();
         let current = scheduler.current.as_mut().ok_or(IpcError::NotATask)?;
         let cap = current
@@ -175,7 +179,19 @@ pub fn recv(slot: usize) -> Result<Message, IpcError> {
         }
         current.ipc_wait = Some((index, ParkKind::Receiver));
         Ok(())
-    });
+    })
+}
+
+pub fn send(slot: usize, message: Message) -> Result<(), IpcError> {
+    let armed = arm_send(slot, message);
+    if armed.is_ok() {
+        yield_now();
+    }
+    armed
+}
+
+pub fn recv(slot: usize) -> Result<Message, IpcError> {
+    let armed = arm_recv(slot);
     if armed.is_ok() {
         yield_now();
     }
