@@ -23,6 +23,7 @@ pub extern "C" fn _start() -> ! {
     arch::serial::init();
     console::init();
     println!("mitis 0.1.0");
+    arch::init();
     loop {
         x86_64::instructions::hlt();
     }
