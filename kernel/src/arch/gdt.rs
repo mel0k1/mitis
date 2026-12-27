@@ -1,10 +1,22 @@
 use spin::Once;
+use x86_64::VirtAddr;
 use x86_64::instructions::tables::load_tss;
 use x86_64::registers::segmentation::{CS, DS, ES, FS, GS, SS, Segment};
 use x86_64::structures::gdt::{Descriptor, GlobalDescriptorTable, SegmentSelector};
 use x86_64::structures::tss::TaskStateSegment;
 
-static TSS: TaskStateSegment = TaskStateSegment::new();
+const IST_SIZE: usize = 32 * 1024;
+
+#[repr(C, align(16))]
+struct IstStack {
+    bytes: [u8; IST_SIZE],
+}
+
+static IST_STACK: IstStack = IstStack {
+    bytes: [0; IST_SIZE],
+};
+
+static TSS: Once<TaskStateSegment> = Once::new();
 static GDT: Once<(GlobalDescriptorTable, Selectors)> = Once::new();
 
 struct Selectors {
@@ -14,12 +26,24 @@ struct Selectors {
 }
 
 pub fn init() {
+    let tss = TSS.call_once(|| {
+        let mut tss = TaskStateSegment::new();
+        tss.interrupt_stack_table[0] = VirtAddr::from_ptr(&IST_STACK) + IST_SIZE as u64;
+        tss
+    });
     let (gdt, selectors) = GDT.call_once(|| {
         let mut table = GlobalDescriptorTable::new();
         let data = table.append(Descriptor::kernel_data_segment());
         let code = table.append(Descriptor::kernel_code_segment());
-        let tss = table.append(Descriptor::tss_segment(&TSS));
-        (table, Selectors { code, data, tss })
+        let tss_selector = table.append(Descriptor::tss_segment(tss));
+        (
+            table,
+            Selectors {
+                code,
+                data,
+                tss: tss_selector,
+            },
+        )
     });
     gdt.load();
     unsafe {
