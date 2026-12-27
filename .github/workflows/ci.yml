@@ -21,7 +21,22 @@ jobs:
         run: make iso
       - name: smoke
         run: |
-          timeout 90 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -serial stdio -display none -no-reboot > serial.log || true
+          timeout 90 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -serial stdio -display none -no-reboot -monitor telnet:127.0.0.1:4444,server,nowait > serial.log 2>&1 &
+          QPID=$!
+          sleep 15
+          exec 3<>/dev/tcp/127.0.0.1/4444
+          printf 'screendump screen.ppm\n' >&3
+          sleep 2
+          exec 3<&-
           cat serial.log
+          kill $QPID 2>/dev/null || true
           grep -q "mitis 0.1.0" serial.log
           grep -q "mitis>" serial.log
+      - name: artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-debug
+          path: |
+            serial.log
+            screen.ppm
