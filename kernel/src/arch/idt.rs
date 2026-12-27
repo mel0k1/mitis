@@ -59,5 +59,5 @@ pub fn init() {
         table[0x21].set_handler_fn(keyboard_handler);
         table
     });
-    unsafe { idt.load() };
+    idt.load();
 }
