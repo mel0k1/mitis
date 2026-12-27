@@ -42,7 +42,7 @@ extern "x86-interrupt" fn keyboard_handler(_frame: InterruptStackFrame) {
 }
 
 pub fn init() {
-    IDT.call_once(|| {
+    let idt = IDT.call_once(|| {
         let mut table = InterruptDescriptorTable::new();
         table.breakpoint.set_handler_fn(breakpoint_handler);
         table.page_fault.set_handler_fn(page_fault_handler);
@@ -59,4 +59,5 @@ pub fn init() {
         table[0x21].set_handler_fn(keyboard_handler);
         table
     });
+    unsafe { idt.load() };
 }
