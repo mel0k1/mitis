@@ -5,9 +5,11 @@
 mod arch;
 mod boot;
 mod console;
+mod demo;
 mod font;
 mod memory;
 mod shell;
+mod task;
 
 use core::panic::PanicInfo;
 
@@ -31,5 +33,10 @@ pub extern "C" fn _start() -> ! {
     memory::init();
     arch::init();
     println!("mitis 0.1.0");
-    shell::run()
+    task::spawn("shell", task::Priority::Normal, shell::run);
+    task::spawn("pulse", task::Priority::High, demo::pulse);
+    task::spawn("t1", task::Priority::Normal, demo::ticker_a);
+    task::spawn("t2", task::Priority::Normal, demo::ticker_b);
+    task::spawn("mon", task::Priority::Normal, demo::monitor);
+    task::start()
 }

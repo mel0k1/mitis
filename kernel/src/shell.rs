@@ -1,11 +1,12 @@
 use crate::arch::{keyboard, pit};
 use crate::println;
+use crate::task;
 use crate::{arch::cpu, print};
 
 const PROMPT: &str = "mitis> ";
-const HELP: &str = "commands: help, info, clear, uptime, halt";
+const HELP: &str = "commands: help, info, tasks, clear, uptime, yield, halt";
 
-pub fn run() -> ! {
+pub fn run() {
     println!();
     println!("{}", HELP);
     print!("{}", PROMPT);
@@ -33,7 +34,7 @@ pub fn run() -> ! {
             }
             continue;
         }
-        cpu::idle();
+        task::yield_now();
     }
 }
 
@@ -47,6 +48,24 @@ fn exec(command: &str) {
         }
         "clear" => crate::console::clear(),
         "uptime" => println!("uptime {} ms", pit::uptime_ms()),
+        "tasks" => {
+            let tasks = task::snapshot();
+            println!("[tasks] {} alive", tasks.len());
+            for info in tasks {
+                println!(
+                    "id {} {} {} {} {} ms",
+                    info.id,
+                    info.name,
+                    task::Priority::name(info.priority),
+                    task::State::name(info.state),
+                    info.cpu_ms
+                );
+            }
+        }
+        "yield" => {
+            println!("[shell] yielding");
+            task::yield_now();
+        }
         "halt" => {
             println!("halting");
             cpu::halt();
