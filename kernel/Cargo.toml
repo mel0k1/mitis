@@ -1,0 +1,18 @@
+[package]
+name = "mitis"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+limine = "0.5"
+x86_64 = "0.15"
+spin = "0.10"
+uart_16550 = "0.4"
+linked_list_allocator = "0.10"
+
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "allow"
