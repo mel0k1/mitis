@@ -11,8 +11,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: fmt
         run: cargo fmt --all -- --check
+      - name: userspace
+        run: cd userspace && RUSTFLAGS="-C relocation-model=static -C link-arg=-no-pie" cargo build -p userspace --release
       - name: clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cd userspace && cargo clippy -p userspace --all-targets -- -D warnings
       - name: build
         run: cargo build --release
       - name: deps
@@ -37,16 +41,22 @@ jobs:
           grep -q "\[t1\] done" serial.log
           grep -q "\[t2\] done" serial.log
           grep -q "\[t1\] 2" serial.log
-          grep -q "\[tasks\] 5 alive" serial.log
-          grep -q "id 1 shell normal ready" serial.log
+          grep -q "\[tasks\] 8 alive" serial.log
+          grep -q "id 1 shell kernel normal ready" serial.log
           grep -q "\[server\] cap 0 send|recv" serial.log
           grep -q "\[client\] cap 0 send" serial.log
           grep -q "\[client\] recv denied as expected" serial.log
           grep -q "\[client\] alien slot denied as expected" serial.log
-          grep -q "server normal blocked" serial.log
+          grep -q "server kernel normal blocked" serial.log
           grep -q "\[server\] got 6 from client" serial.log
           grep -q "\[server\] done" serial.log
           grep -q "\[client\] done" serial.log
+          grep -q "\[root\] init" serial.log
+          grep -q " init user " serial.log
+          grep -q "echo kernel normal blocked" serial.log
+          grep -q "\[echo\] round 4" serial.log
+          grep -q "\[console\] 4" serial.log
+          grep -q "\[console\] userspace ok" serial.log
       - name: artifacts
         if: always()
         uses: actions/upload-artifact@v4

@@ -3,13 +3,17 @@ LIMINE_DIR := build/limine
 KERNEL := target/x86_64-unknown-none/release/mitis
 ISO := dist/mitis.iso
 
-.PHONY: all iso run clean
+.PHONY: all iso run clean userspace kernel
 
 all: iso
 
 iso: $(ISO)
 
-kernel:
+userspace:
+	cd userspace && RUSTFLAGS="-C relocation-model=static -C link-arg=-no-pie" cargo build -p userspace --release
+	touch kernel/src/user.rs
+
+kernel: userspace
 	cargo build --release
 
 $(LIMINE_DIR)/Makefile:
