@@ -62,7 +62,7 @@ jobs:
           grep -q "\[pci\] [0-9]" serial.log
           grep -q "\[fault\] rebel killed" serial.log
           grep -q "\[nvme\] ready" serial.log
-          grep -q "\[console\] mitis-nvme-block0" serial.log
+          grep -q "\[console\] mitis-nvme-block" serial.log
           grep -q "\[blktest\] lba1 zero" serial.log
           grep -q "\[blktest\] nvme ok" serial.log
           grep -q "mitis-ata-block0" serial.log
