@@ -10,6 +10,11 @@ pub const SYS_PORT_OUT: u64 = 4;
 pub const SYS_IRQ_BIND: u64 = 5;
 pub const SYS_DEV_MAP: u64 = 6;
 pub const SYS_DMA_ALLOC: u64 = 7;
+pub const SYS_XNEW: u64 = 8;
+pub const SYS_XWRITE: u64 = 9;
+pub const SYS_XREAD: u64 = 10;
+pub const SYS_XFREE: u64 = 11;
+pub const SYS_XSEND: u64 = 12;
 
 const OK: u64 = 0;
 
@@ -148,6 +153,76 @@ pub fn console_line(slot: u64, text: &str) {
         message[index / 8] |= u64::from(bytes[index]) << ((index % 8) * 8);
     }
     let _ = sys_send(slot, message);
+}
+
+pub fn sys_xnew(size: u64) -> Result<u64, u64> {
+    let code;
+    let handle;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_XNEW => code,
+            in("rdi") size,
+            lateout("rsi") handle,
+        );
+    }
+    if code == OK { Ok(handle) } else { Err(code) }
+}
+
+pub fn sys_xwrite(handle: u64, src: u64, len: u64) -> Result<(), u64> {
+    let code;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_XWRITE => code,
+            in("rdi") handle,
+            in("rsi") src,
+            in("rdx") len,
+        );
+    }
+    if code == OK { Ok(()) } else { Err(code) }
+}
+
+pub fn sys_xread(handle: u64, dst: u64, len: u64) -> Result<(), u64> {
+    let code;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_XREAD => code,
+            in("rdi") handle,
+            in("rsi") dst,
+            in("rdx") len,
+        );
+    }
+    if code == OK { Ok(()) } else { Err(code) }
+}
+
+pub fn sys_xfree(handle: u64) -> Result<(), u64> {
+    let code;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_XFREE => code,
+            in("rdi") handle,
+        );
+    }
+    if code == OK { Ok(()) } else { Err(code) }
+}
+
+pub fn sys_xsend(slot: u64, handle: u64, w0: u64, w2: u64, w3: u64) -> u64 {
+    let code;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_XSEND => code,
+            in("rdi") slot,
+            in("rsi") handle,
+            in("rdx") w0,
+            in("rcx") w2,
+            in("r8") w3,
+        );
+    }
+    code
 }
 
 pub fn mmio_read32(addr: u64) -> u32 {
