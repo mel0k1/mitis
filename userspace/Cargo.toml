@@ -43,4 +43,16 @@ path = "src/bin/rebel.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "vma"
+path = "src/bin/vma.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "vmb"
+path = "src/bin/vmb.rs"
+test = false
+bench = false
+
 [dependencies]

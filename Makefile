@@ -2,7 +2,7 @@ LIMINE_VERSION := v9.x-binary
 LIMINE_DIR := build/limine
 KERNEL := target/x86_64-unknown-none/release/mitis
 ISO := dist/mitis.iso
-USERSPACE_BINS := init ps2 ata nvme blktest rebel
+USERSPACE_BINS := init ps2 ata nvme blktest rebel vma vmb
 
 .PHONY: all iso run clean userspace kernel disks
 

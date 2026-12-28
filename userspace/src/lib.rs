@@ -15,8 +15,13 @@ pub const SYS_XWRITE: u64 = 9;
 pub const SYS_XREAD: u64 = 10;
 pub const SYS_XFREE: u64 = 11;
 pub const SYS_XSEND: u64 = 12;
+pub const SYS_VM_MAP: u64 = 13;
+pub const SYS_VM_UNMAP: u64 = 14;
+pub const SYS_VM_QUERY: u64 = 15;
 
 const OK: u64 = 0;
+pub const VM_PAGE: u64 = 4096;
+pub const VM_BALL: u64 = 0x0100_0000;
 
 pub fn sys_exit() -> ! {
     unsafe {
@@ -153,6 +158,112 @@ pub fn console_line(slot: u64, text: &str) {
         message[index / 8] |= u64::from(bytes[index]) << ((index % 8) * 8);
     }
     let _ = sys_send(slot, message);
+}
+
+pub fn sys_vm_map(pages: u64) -> Result<u64, u64> {
+    let code;
+    let addr;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_VM_MAP => code,
+            in("rdi") pages,
+            lateout("rsi") addr,
+        );
+    }
+    if code == OK { Ok(addr) } else { Err(code) }
+}
+
+pub fn sys_vm_unmap(addr: u64, pages: u64) -> Result<(), u64> {
+    let code;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_VM_UNMAP => code,
+            in("rdi") addr,
+            in("rsi") pages,
+        );
+    }
+    if code == OK { Ok(()) } else { Err(code) }
+}
+
+pub fn sys_vm_query(addr: u64) -> Result<u64, u64> {
+    let code;
+    let start;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_VM_QUERY => code,
+            in("rdi") addr,
+            lateout("rsi") start,
+        );
+    }
+    if code == OK { Ok(start) } else { Err(code) }
+}
+
+fn pause(count: u64) {
+    let mut left = count;
+    while left != 0 {
+        core::hint::spin_loop();
+        unsafe {
+            core::ptr::write_volatile(&mut left, left - 1);
+        }
+    }
+}
+
+pub fn vm_stress(tag: &str, console: u64) {
+    const ROUNDS: u64 = 8;
+    const PAGES: u64 = 8;
+    const SPINS: u64 = 20_000;
+    const PATTERN: u64 = 0x5241_4D50_4D37;
+    for round in 1..=ROUNDS {
+        let Ok(addr) = sys_vm_map(PAGES) else {
+            console_line(console, "map failed");
+            return;
+        };
+        if addr == 0 || addr % VM_PAGE != 0 {
+            console_line(console, "map misaligned");
+            return;
+        }
+        for page in 0..PAGES {
+            let word = PATTERN + round + page;
+            unsafe {
+                ((addr + page * VM_PAGE) as *mut u64).write_volatile(word);
+            }
+        }
+        for page in 0..PAGES {
+            let word = unsafe { ((addr + page * VM_PAGE) as *const u64).read_volatile() };
+            if word != PATTERN + round + page {
+                console_line(console, "page corrupt");
+                return;
+            }
+        }
+        match sys_vm_query(addr) {
+            Ok(start) if start == addr => {}
+            _ => {
+                console_line(console, "query failed");
+                return;
+            }
+        }
+        if sys_vm_unmap(addr, PAGES).is_err() {
+            console_line(console, "unmap failed");
+            return;
+        }
+        if sys_vm_query(addr).is_ok() {
+            console_line(console, "query stale");
+            return;
+        }
+        pause(SPINS);
+    }
+    if sys_vm_query(VM_BALL).is_err() {
+        console_line(console, "ball query failed");
+        return;
+    }
+    if tag == "vma" {
+        console_line(console, "vma arena ok");
+    } else {
+        console_line(console, "vmb arena ok");
+    }
 }
 
 pub fn sys_xnew(size: u64) -> Result<u64, u64> {
