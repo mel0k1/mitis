@@ -137,10 +137,8 @@ pub fn notify(irq: u8) {
     if task::wake_irq_receiver(endpoint, message) {
         return;
     }
-    if let Some(slot) = ROUTER.lock().get_mut(irq as usize) {
-        if let Some(entry) = slot {
-            entry.pending = true;
-        }
+    if let Some(Some(entry)) = ROUTER.lock().get_mut(irq as usize) {
+        entry.pending = true;
     }
 }
 
@@ -163,7 +161,7 @@ pub fn map_bar(device_slot: usize, bar_index: u64) -> Result<(u64, u64), u64> {
     if bar.io {
         return Err(ERR_BAD_BAR);
     }
-    let pages = (bar.size + PAGE - 1) / PAGE;
+    let pages = bar.size.div_ceil(PAGE);
     let base_va = {
         let mut cursor = MMIO_CURSOR.lock();
         let value = *cursor;
