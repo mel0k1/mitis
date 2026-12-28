@@ -18,6 +18,11 @@ pub const PS2_ELF: &[u8] = include_bytes!(concat!(
     "/../target/x86_64-unknown-none/release/ps2"
 ));
 
+pub const ATA_ELF: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../target/x86_64-unknown-none/release/ata"
+));
+
 const USER_BASE: u64 = 0x40_0000;
 const USER_LIMIT: u64 = 0x80_0000;
 const STACK_REGION_TOP: u64 = 0x100_0000;
