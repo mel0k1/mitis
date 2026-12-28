@@ -4,7 +4,7 @@ KERNEL := target/x86_64-unknown-none/release/mitis
 ISO := dist/mitis.iso
 USERSPACE_BINS := init ps2 ata nvme blktest rebel
 
-.PHONY: all iso run clean userspace kernel
+.PHONY: all iso run clean userspace kernel disks
 
 all: iso
 
@@ -32,8 +32,20 @@ $(ISO): kernel $(LIMINE_DIR)/limine
 	xorriso -as mkisofs -R -r -J -b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table --efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label build/iso -o $(ISO)
 	$(LIMINE_DIR)/limine bios-install $(ISO)
 
-run: iso
-	qemu-system-x86_64 -M q35 -m 512M -cdrom $(ISO) -serial stdio -display none
+dist/nvme.raw:
+	mkdir -p dist
+	truncate -s 4M dist/nvme.raw
+	printf 'mitis-nvme-block0' | dd of=dist/nvme.raw bs=1 conv=notrunc status=none
+
+dist/ata.raw:
+	mkdir -p dist
+	truncate -s 4M dist/ata.raw
+	printf 'mitis-ata-block0' | dd of=dist/ata.raw bs=1 conv=notrunc status=none
+
+disks: dist/nvme.raw dist/ata.raw
+
+run: iso disks
+	qemu-system-x86_64 -M q35 -m 512M -cdrom $(ISO) -drive file=dist/nvme.raw,format=raw,if=none,id=nvme0 -device nvme,drive=nvme0,serial=mitis01 -drive file=dist/ata.raw,format=raw,if=none,id=ata0 -device isa-ide,id=atactl -device ide-hd,drive=ata0,bus=atactl.0,unit=0 -serial stdio -display none
 
 clean:
 	rm -rf build dist
