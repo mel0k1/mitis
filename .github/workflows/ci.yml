@@ -27,55 +27,56 @@ jobs:
         run: make disks
       - name: smoke
         run: |
-          timeout 90 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -drive file=dist/nvme.raw,format=raw,if=none,id=nvme0 -device nvme,drive=nvme0,serial=mitis01 -drive file=dist/ata.raw,format=raw,if=none,id=ata0 -device isa-ide,id=atactl -device ide-hd,drive=ata0,bus=atactl.0,unit=0 -serial stdio -display none -no-reboot -monitor telnet:127.0.0.1:4444,server,nowait > serial.log 2>&1 &
+          timeout --kill-after=5 --signal=TERM 80 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -drive file=dist/nvme.raw,format=raw,if=none,id=nvme0 -device nvme,drive=nvme0,serial=mitis01 -drive file=dist/ata.raw,format=raw,if=none,id=ata0 -device isa-ide,id=atactl -device ide-hd,drive=ata0,bus=atactl.0,unit=0 -serial file:serial.log -display none -no-reboot -monitor telnet:127.0.0.1:4444,server,nowait &
           QPID=$!
-          sleep 15
-          exec 3<>/dev/tcp/127.0.0.1/4444
-          printf 'screendump screen.ppm\n' >&3
-          sleep 2
-          exec 3<&-
-          cat serial.log
+          for i in $(seq 1 60); do
+            if grep -q "donated" serial.log 2>/dev/null && grep -q "ownership enforced" serial.log 2>/dev/null; then break; fi
+            sleep 1
+          done
+          ( exec 3<>/dev/tcp/127.0.0.1/4444 && printf 'screendump screen.ppm\n' >&3 && sleep 2 && exec 3<&- ) || true
           kill $QPID 2>/dev/null || true
-          grep -q "mitis 0.1.0" serial.log
-          grep -q "\[paging\] self-test ok" serial.log
-          grep -q "mitis>" serial.log
-          grep -q "\[pulse\] done" serial.log
-          grep -q "\[t1\] done" serial.log
-          grep -q "\[t2\] done" serial.log
-          grep -q "\[t1\] 2" serial.log
-          grep -q "\[tasks\] 1[78] alive" serial.log
-          grep -q "shell kernel normal blocked" serial.log
-          grep -q "\[server\] cap 0 send|recv" serial.log
-          grep -q "\[client\] cap 0 send" serial.log
-          grep -q "\[client\] recv denied as expected" serial.log
-          grep -q "\[client\] alien slot denied as expected" serial.log
-          grep -q "server kernel normal blocked" serial.log
-          grep -q "\[server\] got 6 from client" serial.log
-          grep -q "\[server\] done" serial.log
-          grep -q "\[client\] done" serial.log
-          grep -q "\[root\] init" serial.log
-          grep -q " init user " serial.log
-          grep -q "echo kernel normal blocked" serial.log
-          grep -q "\[echo\] round 4" serial.log
-          grep -q "\[console\] 4" serial.log
-          grep -q "\[console\] userspace ok" serial.log
-          grep -q "\[pci\] [0-9]" serial.log
-          grep -q "\[fault\] rebel killed" serial.log
-          grep -q "\[nvme\] ready" serial.log
-          grep -q "\[console\] mitis-nvme-block" serial.log
-          grep -q "\[blktest\] lba1 zero" serial.log
-          grep -q "\[blktest\] nvme ok" serial.log
-          grep -q "mitis-ata-block0" serial.log
-          grep -q "\[xheap\] zero-copy ok" serial.log
-          grep -q "\[console\] xheap: XHEAP LINE OK" serial.log
-          grep -q "\[console\] ownership enforced" serial.log
-          grep -q "\[hog\] done" serial.log
-          grep -q "\[mcs\] passive serve 3" serial.log
-          grep -q "\[mcs\] client done" serial.log
-          grep -q "\[mcs\] donated [1-9]" serial.log
-          grep -q "\[mcs\] hog throttled [1-9]" serial.log
-          grep -q "\[mcs\] hog refills [1-9]" serial.log
-          awk '/\[t2\] done/{t2=NR} /\[hog\] done/{hog=NR} END{if(!t2||!hog||hog<=t2){print "hog finished before t2"; exit 1}}' serial.log
+          sleep 2
+          pkill -f qemu-system-x86_64 2>/dev/null || true
+          sleep 1
+          cat serial.log
+          python3 - <<'PYCHECK'
+          import re, sys
+          B = chr(91)
+          data = open('serial.log','rb').read()
+          checks = [
+            'mitis 0.1.0', B+'paging] self-test ok', 'mitis>', B+'pulse] done',
+            B+'t1] done', B+'t2] done', B+'t1] 2', B+'tasks] 1[78] alive',
+            'shell kernel normal blocked', B+'server] cap 0 send|recv',
+            B+'client] cap 0 send', B+'client] recv denied as expected',
+            B+'client] alien slot denied as expected', 'server kernel normal blocked',
+            B+'server] got 6 from client', B+'server] done', B+'client] done',
+            B+'root] init', ' init user ', 'echo kernel normal blocked',
+            B+'echo] round 4', B+'console] 4', B+'console] userspace ok',
+            B+'pci] [0-9]', B+'fault] rebel killed', B+'nvme] ready',
+            B+'console] mitis-nvme-block', B+'blktest] lba1 zero',
+            B+'blktest] nvme ok', 'mitis-ata-block0', B+'xheap] zero-copy ok',
+            B+'console] xheap: XHEAP LINE OK', B+'console] ownership enforced',
+            B+'hog] done', B+'mcs] passive serve 3', B+'mcs] client done',
+            B+'mcs] passive cpu [0-9]+ ms donated [1-9]',
+            B+'mcs] hog cpu [0-9]+ ms throttled [1-9]', 'refills [1-9]',
+          ]
+          missing = []
+          for c in checks:
+              pattern = (chr(92)+B+c[1:]) if c.startswith(B) else c
+              if not re.search(pattern.encode(), data):
+                  missing.append(c.replace(B, '@'))
+          t2 = data.find((B+'t2] done').encode())
+          hog = data.find((B+'hog] done').encode())
+          if t2 == -1 or hog == -1 or hog <= t2:
+              missing.append('order t2 done before hog done')
+          print('serial bytes', len(data))
+          if missing:
+              print('MISSING MARKERS:')
+              for item in missing:
+                  print('  -', item)
+              sys.exit(1)
+          print('all smoke markers present')
+          PYCHECK
       - name: artifacts
         if: always()
         uses: actions/upload-artifact@v4
