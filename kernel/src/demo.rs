@@ -161,15 +161,15 @@ pub fn root() {
         println!("[root] console send cap failed");
         return;
     }
-    if ipc::mint(17, ata_svc, ipc::Rights::RECV).is_err() {
+    if ipc::mint(17, ata_svc, ipc::Rights::SEND.union(ipc::Rights::RECV)).is_err() {
         println!("[root] ata cap failed");
         return;
     }
-    if ipc::mint(18, nvme_svc, ipc::Rights::RECV).is_err() {
+    if ipc::mint(18, nvme_svc, ipc::Rights::SEND.union(ipc::Rights::RECV)).is_err() {
         println!("[root] nvme cap failed");
         return;
     }
-    if ipc::mint(19, nvme_svc, ipc::Rights::SEND).is_err() {
+    if ipc::mint(19, nvme_svc, ipc::Rights::SEND.union(ipc::Rights::RECV)).is_err() {
         println!("[root] blktest cap failed");
         return;
     }
@@ -284,12 +284,21 @@ pub fn console_server() {
     loop {
         match ipc::recv(0) {
             Ok(message) => {
-                let byte = message[0] as u8;
-                if byte == 0 {
-                    println!("[console] {}", core::str::from_utf8(&line).unwrap_or("?"));
-                    line.clear();
-                } else {
-                    line.push(byte);
+                let mut done = false;
+                for word in message {
+                    if done {
+                        break;
+                    }
+                    for shift in (0..64).step_by(8) {
+                        let byte = ((word >> shift) & 0xff) as u8;
+                        if byte == 0 {
+                            println!("[console] {}", core::str::from_utf8(&line).unwrap_or("?"));
+                            line.clear();
+                            done = true;
+                            break;
+                        }
+                        line.push(byte);
+                    }
                 }
             }
             Err(error) => {
