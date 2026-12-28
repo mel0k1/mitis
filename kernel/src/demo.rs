@@ -4,6 +4,7 @@ use crate::println;
 use crate::task;
 use crate::task::ipc;
 use crate::user;
+use crate::xheap;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::hint::spin_loop;
@@ -14,6 +15,14 @@ const TICKER_STEP_MS: u64 = 400;
 const MONITOR_AT_MS: u64 = 2000;
 const CLIENT_ROUNDS: u64 = 6;
 const CLIENT_STEP_MS: u64 = 700;
+const XROUNDS: u64 = 3;
+const HOG_BEATS: u64 = 4;
+pub const HOG_BUDGET_TICKS: u64 = 2;
+pub const HOG_PERIOD_TICKS: u64 = 10;
+const HOG_BURN_TICKS: u64 = 8;
+const MCS_ROUNDS: u64 = 3;
+const MCS_SERVE_MS: u64 = 30;
+const SC_REPORT_AT_MS: u64 = 4000;
 
 pub fn pulse() {
     run("pulse", PULSE_STEP_MS);
@@ -43,6 +52,18 @@ pub fn monitor() {
             task::State::name(info.state),
             info.cpu_ms
         );
+        if info.sc_budget != u64::MAX {
+            println!(
+                "sc id {} {} left {} budget {} passive {} throttles {} refills {}",
+                info.id,
+                info.name,
+                info.sc_left,
+                info.sc_budget,
+                info.passive,
+                info.throttles,
+                info.refills
+            );
+        }
     }
 }
 
@@ -284,6 +305,20 @@ pub fn console_server() {
     loop {
         match ipc::recv(0) {
             Ok(message) => {
+                if message[0] == 0 && message[1] != 0 {
+                    match xheap::RRef::from_delivered(message[1]) {
+                        Some(rref) => {
+                            let text = rref
+                                .as_slice()
+                                .and_then(|bytes| core::str::from_utf8(bytes).ok())
+                                .unwrap_or("?");
+                            println!("[console] xheap: {}", text);
+                            drop(rref);
+                        }
+                        None => println!("[console] xheap handle rejected"),
+                    }
+                    continue;
+                }
                 let mut done = false;
                 for word in message {
                     if done {
@@ -330,6 +365,159 @@ pub fn echo_server() {
 pub fn idle() {
     loop {
         x86_64::instructions::interrupts::enable_and_hlt();
+        task::yield_now();
+    }
+}
+
+pub fn xprod() {
+    let slot = match ipc::create_endpoint() {
+        Ok(slot) => slot,
+        Err(_) => return,
+    };
+    if ipc::mint(1, slot, ipc::Rights::SEND.union(ipc::Rights::RECV)).is_err() {
+        return;
+    }
+    let Ok(capability) = ipc::read_cap(1) else {
+        return;
+    };
+    task::spawn_with_caps(
+        "xcons",
+        task::Priority::Normal,
+        xcons,
+        vec![(0, capability)],
+    );
+    let _ = ipc::delete(1);
+    for round in 1..=XROUNDS {
+        let Some(mut rref) = xheap::RRef::new() else {
+            return;
+        };
+        let text = alloc::format!("zero-copy {}", round);
+        if !rref.write(text.as_bytes()) {
+            return;
+        }
+        if ipc::send_rref(slot, rref, round).is_err() {
+            return;
+        }
+    }
+    println!("[xheap] zero-copy ok");
+    loop {
+        task::yield_now();
+    }
+}
+
+pub fn xcons() {
+    for round in 1..=XROUNDS {
+        let Ok((_message, rref)) = ipc::recv_rref(0) else {
+            println!("[xheap] handle rejected");
+            return;
+        };
+        let ok = rref
+            .as_slice()
+            .map(|bytes| bytes == alloc::format!("zero-copy {}", round).as_bytes())
+            .unwrap_or(false);
+        drop(rref);
+        if !ok {
+            println!("[xheap] payload mismatch");
+            return;
+        }
+        println!("[xheap] round {} verified", round);
+    }
+    loop {
+        let _ = ipc::recv(0);
+    }
+}
+
+pub fn hog() {
+    let Some(id) = task::current_id() else {
+        return;
+    };
+    for beat in 1..=HOG_BEATS {
+        let start = task::ticks_of(id);
+        loop {
+            for _ in 0..2000 {
+                spin_loop();
+            }
+            if task::ticks_of(id).saturating_sub(start) >= HOG_BURN_TICKS {
+                break;
+            }
+        }
+        println!("[hog] beat {} at {} ms", beat, pit::uptime_ms());
+    }
+    println!("[hog] done");
+    loop {
+        task::yield_now();
+    }
+}
+
+pub fn mcs_server() {
+    let slot = match ipc::create_endpoint() {
+        Ok(slot) => slot,
+        Err(_) => return,
+    };
+    if ipc::mint(1, slot, ipc::Rights::SEND.union(ipc::Rights::RECV)).is_err() {
+        return;
+    }
+    let Ok(capability) = ipc::read_cap(1) else {
+        return;
+    };
+    task::spawn_with_caps(
+        "mcli",
+        task::Priority::Normal,
+        mcs_client,
+        vec![(0, capability)],
+    );
+    let _ = ipc::delete(1);
+    loop {
+        let Ok(message) = ipc::recv(slot) else {
+            return;
+        };
+        busy(MCS_SERVE_MS);
+        println!("[mcs] passive serve {}", message[0]);
+        if ipc::send(slot, [message[0], 0, 0, 0]).is_err() {
+            return;
+        }
+    }
+}
+
+pub fn mcs_client() {
+    for round in 1..=MCS_ROUNDS {
+        busy(10);
+        if ipc::send(0, [round, 0, 0, 0]).is_err() {
+            return;
+        }
+        match ipc::recv(0) {
+            Ok(reply) if reply[0] == round => {}
+            _ => return,
+        }
+        println!("[mcs] client got {}", round);
+    }
+    println!("[mcs] client done");
+    loop {
+        let _ = ipc::recv(0);
+    }
+}
+
+pub fn sc_report() {
+    while pit::uptime_ms() < SC_REPORT_AT_MS {
+        task::yield_now();
+    }
+    let tasks = task::snapshot();
+    for info in &tasks {
+        if info.name == "hog" {
+            println!(
+                "[mcs] hog cpu {} ms throttled {} refills {}",
+                info.cpu_ms, info.throttles, info.refills
+            );
+        }
+        if info.name == "msrv" {
+            println!(
+                "[mcs] passive cpu {} ms donated {} ticks",
+                info.cpu_ms,
+                task::donated_ticks()
+            );
+        }
+    }
+    loop {
         task::yield_now();
     }
 }
