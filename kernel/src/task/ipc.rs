@@ -118,7 +118,9 @@ pub fn grant_irq(irq: u8) -> Result<usize, IpcError> {
 }
 
 pub fn grant_device(index: usize) -> Result<usize, IpcError> {
-    grant(CapObject::Device(index))
+    let slot = grant(CapObject::Device(index))?;
+    crate::arch::pci::enable(index);
+    Ok(slot)
 }
 
 pub fn mint(dst: usize, src: usize, rights: Rights) -> Result<(), IpcError> {

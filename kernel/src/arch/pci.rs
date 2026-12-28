@@ -5,7 +5,6 @@ use spin::Mutex;
 
 const CONFIG_ADDRESS: u16 = 0xcf8;
 const CONFIG_DATA: u16 = 0xcfc;
-const MAX_BUS: u8 = 255;
 const MAX_SLOT: u8 = 32;
 const MAX_FUNC: u8 = 8;
 const MAX_BAR: usize = 6;
@@ -70,13 +69,15 @@ fn probe_bar(bus: u8, slot: u8, func: u8, index: usize) -> Option<(Bar, usize)> 
         base |= (high as u64) << 32;
         steps = 2;
     }
-    let size = !(u64::from(sized & mask)) + 1;
+    let size = u64::from((!(sized & mask)).wrapping_add(1));
     Some((Bar { base, io, size }, steps))
 }
 
 pub fn init() {
     let mut devices = DEVICES.lock();
-    for bus in 0..MAX_BUS {
+    let mut pending: Vec<u8> = Vec::new();
+    pending.push(0);
+    while let Some(bus) = pending.pop() {
         for slot in 0..MAX_SLOT {
             for func in 0..MAX_FUNC {
                 let id = read(bus, slot, func, 0);
@@ -84,6 +85,15 @@ pub fn init() {
                     continue;
                 }
                 let class_dword = read(bus, slot, func, 0x08);
+                let class = ((class_dword >> 24) & 0xff) as u8;
+                let subclass = ((class_dword >> 16) & 0xff) as u8;
+                if class == 0x06 && subclass == 0x04 {
+                    let bridge_dword = read(bus, slot, func, 0x18);
+                    let secondary = ((bridge_dword >> 8) & 0xff) as u8;
+                    if secondary != 0 {
+                        pending.push(secondary);
+                    }
+                }
                 let mut bars = [None; MAX_BAR];
                 let mut index = 0;
                 while index < MAX_BAR {
@@ -100,16 +110,28 @@ pub fn init() {
                     bus,
                     slot,
                     func,
-                    class: ((class_dword >> 24) & 0xff) as u8,
-                    subclass: ((class_dword >> 16) & 0xff) as u8,
+                    class,
+                    subclass,
                     bars,
                     irq_pin: ((pin_dword >> 24) & 0xff) as u8,
                     irq_line: ((pin_dword >> 16) & 0xff) as u8,
                 };
-                println!(
-                    "[pci] {}:{}:{} class {:02x}{:02x}",
-                    device.bus, device.slot, device.func, device.class, device.subclass
+                let mut describe = alloc::format!(
+                    "[pci] {}:{}:{} class {:02x}{:02x} irq {} pin {} bars",
+                    device.bus,
+                    device.slot,
+                    device.func,
+                    device.class,
+                    device.subclass,
+                    device.irq_line,
+                    device.irq_pin
                 );
+                for bar in device.bars.iter().flatten() {
+                    let kind = if bar.io { "io" } else { "mem" };
+                    describe =
+                        alloc::format!("{} {}:{:#x}+{:#x}", describe, kind, bar.base, bar.size);
+                }
+                println!("{}", describe);
                 devices.push(device);
             }
         }
@@ -126,4 +148,13 @@ pub fn find(class: u8, subclass: u8) -> Option<usize> {
         .lock()
         .iter()
         .position(|device| device.class == class && device.subclass == subclass)
+}
+
+pub fn enable(index: usize) -> bool {
+    let Some(device) = DEVICES.lock().get(index).copied() else {
+        return false;
+    };
+    let command = read(device.bus, device.slot, device.func, 0x04);
+    write(device.bus, device.slot, device.func, 0x04, command | 0x7);
+    true
 }
