@@ -140,15 +140,14 @@ pub fn sys_dma_alloc(device_slot: u64, pages: u64) -> Result<(u64, u64), u64> {
     }
 }
 
-pub fn console_byte(slot: u64, byte: u8) {
-    let _ = sys_send(slot, [u64::from(byte), 0, 0, 0]);
-}
-
 pub fn console_line(slot: u64, text: &str) {
-    for byte in text.bytes() {
-        console_byte(slot, byte);
+    let bytes = text.as_bytes();
+    let len = bytes.len().min(31);
+    let mut message = [0u64; 4];
+    for index in 0..len {
+        message[index / 8] |= u64::from(bytes[index]) << ((index % 8) * 8);
     }
-    console_byte(slot, 0);
+    let _ = sys_send(slot, message);
 }
 
 pub fn mmio_read32(addr: u64) -> u32 {

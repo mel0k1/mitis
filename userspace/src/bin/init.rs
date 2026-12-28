@@ -2,7 +2,7 @@
 #![no_main]
 
 use core::panic::PanicInfo;
-use userspace::{console_byte, console_line, sys_exit, sys_recv, sys_send};
+use userspace::{console_line, sys_exit, sys_recv, sys_send};
 
 const CONSOLE: u64 = 0;
 const ECHO: u64 = 1;
@@ -31,8 +31,8 @@ fn main() {
         if reply[0] != round {
             return;
         }
-        console_byte(CONSOLE, b'0' + round as u8);
-        console_byte(CONSOLE, 0);
+        let digit = [b'0' + round as u8];
+        console_line(CONSOLE, core::str::from_utf8(&digit).unwrap_or("?"));
         delay(DELAY_SPINS);
     }
     console_line(CONSOLE, "userspace ok");
