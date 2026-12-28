@@ -243,6 +243,14 @@ pub fn root() {
         Ok(id) => println!("[root] blktest {} up", id),
         Err(error) => println!("[root] blktest failed {}", error),
     }
+    let mut rebel_caps: Vec<(usize, ipc::Capability)> = Vec::new();
+    if let Ok(capability) = ipc::read_cap(16) {
+        rebel_caps.push((0, capability));
+    }
+    match user::spawn("rebel", user::REBEL_ELF, rebel_caps) {
+        Ok(id) => println!("[root] rebel {} up", id),
+        Err(error) => println!("[root] rebel failed {}", error),
+    }
     let mut init_caps: Vec<(usize, ipc::Capability)> = Vec::new();
     if let Ok(capability) = ipc::read_cap(16) {
         init_caps.push((0, capability));
