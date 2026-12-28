@@ -1,3 +1,4 @@
+use crate::arch::pci;
 use crate::arch::pit;
 use crate::println;
 use crate::task;
@@ -132,6 +133,10 @@ pub fn root() {
         println!("[root] endpoint failed");
         return;
     };
+    let Ok(nvme_svc) = ipc::create_endpoint() else {
+        println!("[root] endpoint failed");
+        return;
+    };
     if ipc::mint(11, console, ipc::Rights::RECV).is_err() {
         println!("[root] console cap failed");
         return;
@@ -158,6 +163,14 @@ pub fn root() {
     }
     if ipc::mint(17, ata_svc, ipc::Rights::RECV).is_err() {
         println!("[root] ata cap failed");
+        return;
+    }
+    if ipc::mint(18, nvme_svc, ipc::Rights::RECV).is_err() {
+        println!("[root] nvme cap failed");
+        return;
+    }
+    if ipc::mint(19, nvme_svc, ipc::Rights::SEND).is_err() {
+        println!("[root] blktest cap failed");
         return;
     }
     task::spawn_with_caps("shell", task::Priority::Normal, crate::shell::run, sole(13));
@@ -204,6 +217,32 @@ pub fn root() {
         Ok(id) => println!("[root] ata {} up", id),
         Err(error) => println!("[root] ata failed {}", error),
     }
+    let nvme_dev = pci::find(1, 8).and_then(|index| ipc::grant_device(index).ok());
+    let mut nvme_caps: Vec<(usize, ipc::Capability)> = Vec::new();
+    if let Some(capability) = nvme_dev.and_then(|slot| ipc::read_cap(slot).ok()) {
+        nvme_caps.push((0, capability));
+    }
+    if let Ok(capability) = ipc::read_cap(18) {
+        nvme_caps.push((1, capability));
+    }
+    if let Ok(capability) = ipc::read_cap(16) {
+        nvme_caps.push((2, capability));
+    }
+    match user::spawn("nvme", user::NVME_ELF, nvme_caps) {
+        Ok(id) => println!("[root] nvme {} up", id),
+        Err(error) => println!("[root] nvme failed {}", error),
+    }
+    let mut blktest_caps: Vec<(usize, ipc::Capability)> = Vec::new();
+    if let Ok(capability) = ipc::read_cap(19) {
+        blktest_caps.push((0, capability));
+    }
+    if let Ok(capability) = ipc::read_cap(16) {
+        blktest_caps.push((1, capability));
+    }
+    match user::spawn("blktest", user::BLKTEST_ELF, blktest_caps) {
+        Ok(id) => println!("[root] blktest {} up", id),
+        Err(error) => println!("[root] blktest failed {}", error),
+    }
     let mut init_caps: Vec<(usize, ipc::Capability)> = Vec::new();
     if let Ok(capability) = ipc::read_cap(16) {
         init_caps.push((0, capability));
@@ -215,7 +254,7 @@ pub fn root() {
         Ok(id) => println!("[root] init {} up", id),
         Err(error) => println!("[root] init failed {}", error),
     }
-    for slot in 11..=17 {
+    for slot in 11..=19 {
         let _ = ipc::delete(slot);
     }
     println!("[root] domains seeded");

@@ -170,3 +170,11 @@ pub fn mmio_write64(addr: u64, value: u64) {
 pub fn dma_read(va: u64, len: usize) -> &'static [u8] {
     unsafe { core::slice::from_raw_parts(va as usize as *const u8, len) }
 }
+
+pub fn dma_read_u64(va: u64, index: usize) -> u64 {
+    unsafe { (va as usize as *const u64).add(index).read_volatile() }
+}
+
+pub fn dma_write_u64(va: u64, index: usize, value: u64) {
+    unsafe { (va as usize as *mut u64).add(index).write_volatile(value) }
+}
