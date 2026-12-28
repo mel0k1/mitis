@@ -15,6 +15,7 @@ pub const FRAME_RDI: usize = 9;
 pub const FRAME_RSI: usize = 10;
 pub const FRAME_RDX: usize = 11;
 pub const FRAME_RCX: usize = 12;
+pub const FRAME_R8: usize = 7;
 pub const FRAME_MESSAGE: [usize; 4] = [10, 11, 12, 7];
 
 const TIMER_CODE: u64 = TIMER_VECTOR as u64;

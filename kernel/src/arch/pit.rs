@@ -3,7 +3,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 const PIT_FREQUENCY: u32 = 1_193_182;
 const TICK_HZ: u32 = 100;
-const TICK_MS: u64 = 1000 / TICK_HZ as u64;
+pub const TICK_MS: u64 = 1000 / TICK_HZ as u64;
 
 static UPTIME_MS: AtomicU64 = AtomicU64::new(0);
 

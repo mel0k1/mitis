@@ -14,6 +14,7 @@ mod memory;
 mod shell;
 mod task;
 mod user;
+mod xheap;
 
 use core::panic::PanicInfo;
 
@@ -35,6 +36,7 @@ pub extern "C" fn _start() -> ! {
         boot::info().framebuffer.is_some()
     );
     memory::init();
+    xheap::init();
     arch::init();
     println!("mitis 0.1.0");
     task::spawn("pulse", task::Priority::High, demo::pulse);
@@ -43,6 +45,22 @@ pub extern "C" fn _start() -> ! {
     task::spawn("mon", task::Priority::Normal, demo::monitor);
     task::spawn("server", task::Priority::Normal, demo::server);
     task::spawn("root", task::Priority::Normal, demo::root);
+    task::spawn("xprod", task::Priority::Normal, demo::xprod);
+    task::spawn_with_sc(
+        "hog",
+        task::Priority::Normal,
+        task::SchedulingContext::budget(demo::HOG_BUDGET_TICKS, demo::HOG_PERIOD_TICKS),
+        demo::hog,
+        alloc::vec::Vec::new(),
+    );
+    task::spawn_with_sc(
+        "msrv",
+        task::Priority::Normal,
+        task::SchedulingContext::passive(),
+        demo::mcs_server,
+        alloc::vec::Vec::new(),
+    );
+    task::spawn("sreport", task::Priority::Normal, demo::sc_report);
     task::spawn("idle", task::Priority::Idle, demo::idle);
     task::start()
 }
