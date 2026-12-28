@@ -2,6 +2,7 @@ LIMINE_VERSION := v9.x-binary
 LIMINE_DIR := build/limine
 KERNEL := target/x86_64-unknown-none/release/mitis
 ISO := dist/mitis.iso
+USERSPACE_BINS := init ps2 ata nvme blktest rebel
 
 .PHONY: all iso run clean userspace kernel
 
@@ -10,7 +11,7 @@ all: iso
 iso: $(ISO)
 
 userspace:
-	cd userspace && RUSTFLAGS="-C relocation-model=static -C link-arg=-no-pie" cargo build -p userspace --release
+	set -e; for bin in $(USERSPACE_BINS); do RUSTFLAGS="-C relocation-model=static -C link-arg=-no-pie -C link-arg=-Tuserspace/link/$$bin.ld" cargo build -p userspace --release --bin $$bin; done
 	touch kernel/src/user.rs
 
 kernel: userspace

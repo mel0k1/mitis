@@ -1,0 +1,172 @@
+#![no_std]
+
+use core::arch::asm;
+
+pub const SYS_EXIT: u64 = 0;
+pub const SYS_SEND: u64 = 1;
+pub const SYS_RECV: u64 = 2;
+pub const SYS_PORT_IN: u64 = 3;
+pub const SYS_PORT_OUT: u64 = 4;
+pub const SYS_IRQ_BIND: u64 = 5;
+pub const SYS_DEV_MAP: u64 = 6;
+pub const SYS_DMA_ALLOC: u64 = 7;
+
+const OK: u64 = 0;
+
+pub fn sys_exit() -> ! {
+    unsafe {
+        asm!("int 0x80", in("rax") SYS_EXIT, options(noreturn));
+    }
+}
+
+pub fn sys_send(slot: u64, message: [u64; 4]) -> u64 {
+    let code;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_SEND => code,
+            in("rdi") slot,
+            in("rsi") message[0],
+            in("rdx") message[1],
+            in("rcx") message[2],
+            in("r8") message[3],
+        );
+    }
+    code
+}
+
+pub fn sys_recv(slot: u64) -> Result<[u64; 4], u64> {
+    let code;
+    let (m0, m1, m2, m3);
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_RECV => code,
+            in("rdi") slot,
+            lateout("rsi") m0,
+            lateout("rdx") m1,
+            lateout("rcx") m2,
+            lateout("r8") m3,
+        );
+    }
+    if code == OK {
+        Ok([m0, m1, m2, m3])
+    } else {
+        Err(code)
+    }
+}
+
+pub fn sys_port_in(slot: u64, port: u64, width: u64) -> Result<u64, u64> {
+    let code;
+    let value;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_PORT_IN => code,
+            in("rdi") slot,
+            in("rsi") port,
+            in("rdx") width,
+            lateout("rsi") value,
+        );
+    }
+    if code == OK { Ok(value) } else { Err(code) }
+}
+
+pub fn sys_port_out(slot: u64, port: u64, width: u64, value: u64) -> Result<(), u64> {
+    let code;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_PORT_OUT => code,
+            in("rdi") slot,
+            in("rsi") port,
+            in("rdx") width,
+            in("rcx") value,
+        );
+    }
+    if code == OK { Ok(()) } else { Err(code) }
+}
+
+pub fn sys_irq_bind(irq_slot: u64, endpoint_slot: u64) -> Result<(), u64> {
+    let code;
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_IRQ_BIND => code,
+            in("rdi") irq_slot,
+            in("rsi") endpoint_slot,
+        );
+    }
+    if code == OK { Ok(()) } else { Err(code) }
+}
+
+pub fn sys_dev_map(device_slot: u64, bar: u64) -> Result<(u64, u64), u64> {
+    let code;
+    let (va, size);
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_DEV_MAP => code,
+            in("rdi") device_slot,
+            in("rsi") bar,
+            lateout("rsi") va,
+            lateout("rdx") size,
+        );
+    }
+    if code == OK {
+        Ok((va, size))
+    } else {
+        Err(code)
+    }
+}
+
+pub fn sys_dma_alloc(device_slot: u64, pages: u64) -> Result<(u64, u64), u64> {
+    let code;
+    let (va, phys);
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") SYS_DMA_ALLOC => code,
+            in("rdi") device_slot,
+            in("rsi") pages,
+            lateout("rsi") va,
+            lateout("rdx") phys,
+        );
+    }
+    if code == OK {
+        Ok((va, phys))
+    } else {
+        Err(code)
+    }
+}
+
+pub fn console_byte(slot: u64, byte: u8) {
+    let _ = sys_send(slot, [u64::from(byte), 0, 0, 0]);
+}
+
+pub fn console_line(slot: u64, text: &str) {
+    for byte in text.bytes() {
+        console_byte(slot, byte);
+    }
+    console_byte(slot, 0);
+}
+
+pub fn mmio_read32(addr: u64) -> u32 {
+    unsafe { (addr as usize as *const u32).read_volatile() }
+}
+
+pub fn mmio_write32(addr: u64, value: u32) {
+    unsafe { (addr as usize as *mut u32).write_volatile(value) }
+}
+
+pub fn mmio_read64(addr: u64) -> u64 {
+    unsafe { (addr as usize as *const u64).read_volatile() }
+}
+
+pub fn mmio_write64(addr: u64, value: u64) {
+    unsafe { (addr as usize as *mut u64).write_volatile(value) }
+}
+
+pub fn dma_read(va: u64, len: usize) -> &'static [u8] {
+    unsafe { core::slice::from_raw_parts(va as usize as *const u8, len) }
+}

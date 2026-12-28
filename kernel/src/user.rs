@@ -3,6 +3,7 @@ use crate::memory::paging;
 use crate::task;
 use crate::task::ipc::Capability;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 use goblin::elf::Elf;
 use goblin::elf::program_header::{PF_W, PF_X, PT_LOAD, ProgramHeader};
 use x86_64::structures::paging::PageTableFlags;
@@ -14,9 +15,12 @@ pub const INIT_ELF: &[u8] = include_bytes!(concat!(
 
 const USER_BASE: u64 = 0x40_0000;
 const USER_LIMIT: u64 = 0x80_0000;
-const USER_STACK_PAGES: u64 = 16;
-const USER_STACK_TOP: u64 = USER_LIMIT;
+const STACK_REGION_TOP: u64 = 0x100_0000;
+const STACK_STRIDE: u64 = 0x1_0000;
+const USER_STACK_PAGES: u64 = STACK_STRIDE / PAGE;
 const PAGE: u64 = 4096;
+
+static NEXT_STACK_SLOT: AtomicU64 = AtomicU64::new(0);
 
 pub fn spawn(
     name: &'static str,
@@ -79,15 +83,17 @@ fn segment_flags(header: &ProgramHeader) -> PageTableFlags {
 }
 
 fn map_stack() -> usize {
+    let slot = NEXT_STACK_SLOT.fetch_add(1, Ordering::Relaxed);
+    let top = STACK_REGION_TOP - slot * STACK_STRIDE;
     let flags = PageTableFlags::PRESENT
         | PageTableFlags::WRITABLE
         | PageTableFlags::USER_ACCESSIBLE
         | PageTableFlags::NO_EXECUTE;
     for index in 0..USER_STACK_PAGES {
-        let page = USER_STACK_TOP - (index + 1) * PAGE;
+        let page = top - (index + 1) * PAGE;
         let frame = alloc_frame().expect("no frame for the user stack");
         paging::zero_frame(frame);
         paging::map_user_page(page, frame, flags);
     }
-    USER_STACK_TOP as usize
+    top as usize
 }
