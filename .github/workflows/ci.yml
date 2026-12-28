@@ -43,7 +43,7 @@ jobs:
           grep -q "\[t1\] done" serial.log
           grep -q "\[t2\] done" serial.log
           grep -q "\[t1\] 2" serial.log
-          grep -q "\[tasks\] 1[23] alive" serial.log
+          grep -q "\[tasks\] 1[78] alive" serial.log
           grep -q "shell kernel normal blocked" serial.log
           grep -q "\[server\] cap 0 send|recv" serial.log
           grep -q "\[client\] cap 0 send" serial.log
@@ -66,6 +66,16 @@ jobs:
           grep -q "\[blktest\] lba1 zero" serial.log
           grep -q "\[blktest\] nvme ok" serial.log
           grep -q "mitis-ata-block0" serial.log
+          grep -q "\[xheap\] zero-copy ok" serial.log
+          grep -q "\[console\] xheap: XHEAP LINE OK" serial.log
+          grep -q "\[console\] ownership enforced" serial.log
+          grep -q "\[hog\] done" serial.log
+          grep -q "\[mcs\] passive serve 3" serial.log
+          grep -q "\[mcs\] client done" serial.log
+          grep -q "\[mcs\] donated [1-9]" serial.log
+          grep -q "\[mcs\] hog throttled [1-9]" serial.log
+          grep -q "\[mcs\] hog refills [1-9]" serial.log
+          awk '/\[t2\] done/{t2=NR} /\[hog\] done/{hog=NR} END{if(!t2||!hog||hog<=t2){print "hog finished before t2"; exit 1}}' serial.log
       - name: artifacts
         if: always()
         uses: actions/upload-artifact@v4
