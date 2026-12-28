@@ -8,6 +8,7 @@ mod arch;
 mod boot;
 mod console;
 mod demo;
+mod dev;
 mod font;
 mod memory;
 mod shell;

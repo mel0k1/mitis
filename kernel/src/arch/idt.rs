@@ -47,13 +47,16 @@ pub fn init() {
             table[SYS_VECTOR]
                 .set_handler_addr(VirtAddr::new(trap_syscall as *const () as usize as u64))
                 .set_privilege_level(PrivilegeLevel::Ring3);
-            table.invalid_opcode
-                .set_handler_addr(VirtAddr::new(trap_invalid_opcode as *const () as usize as u64));
-            table.general_protection_fault
+            table.invalid_opcode.set_handler_addr(VirtAddr::new(
+                trap_invalid_opcode as *const () as usize as u64,
+            ));
+            table
+                .general_protection_fault
                 .set_handler_addr(VirtAddr::new(
                     trap_general_protection as *const () as usize as u64,
                 ));
-            table.page_fault
+            table
+                .page_fault
                 .set_handler_addr(VirtAddr::new(trap_page_fault as *const () as usize as u64));
         }
         table

@@ -175,6 +175,7 @@ extern "C" fn dispatch(frame_ptr: *mut Frame) -> usize {
         }
         KEYBOARD_CODE => {
             pic::end_of_interrupt(1);
+            crate::dev::notify(1);
             frame_ptr as usize
         }
         YIELD_CODE => task::switch(frame_ptr as usize),

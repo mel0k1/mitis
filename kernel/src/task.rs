@@ -397,6 +397,11 @@ fn pick_next(scheduler: &mut Scheduler) -> usize {
 pub const SYS_EXIT: u64 = 0;
 pub const SYS_SEND: u64 = 1;
 pub const SYS_RECV: u64 = 2;
+pub const SYS_PORT_IN: u64 = 3;
+pub const SYS_PORT_OUT: u64 = 4;
+pub const SYS_IRQ_BIND: u64 = 5;
+pub const SYS_DEV_MAP: u64 = 6;
+pub const SYS_DMA_ALLOC: u64 = 7;
 const ERR_BAD_OP: u64 = 4;
 
 pub fn kill_current(frame: usize) -> usize {
@@ -416,9 +421,37 @@ pub fn kill_current(frame: usize) -> usize {
     switch(frame)
 }
 
+pub fn wake_irq_receiver(endpoint: usize, message: Message) -> bool {
+    without_interrupts(|| {
+        let mut scheduler = SCHEDULER.lock();
+        let Some(slot) = scheduler
+            .endpoints
+            .get_mut(endpoint)
+            .and_then(|entry| entry.as_mut())
+        else {
+            return false;
+        };
+        let position = slot.receivers.iter().position(
+            |task| matches!(task.ipc_wait, Some((index, ParkKind::Receiver)) if index == endpoint),
+        );
+        let Some(position) = position else {
+            return false;
+        };
+        let Some(mut receiver) = slot.receivers.remove(position) else {
+            return false;
+        };
+        receiver.ipc_message = message;
+        wake(receiver, &mut scheduler.ready);
+        true
+    })
+}
+
 pub fn syscall(frame: usize) -> usize {
     let op = frame_word(frame, trap::FRAME_RAX);
-    let slot = frame_word(frame, trap::FRAME_RDI) as usize;
+    let a0 = frame_word(frame, trap::FRAME_RDI);
+    let a1 = frame_word(frame, trap::FRAME_RSI);
+    let a2 = frame_word(frame, trap::FRAME_RDX);
+    let a3 = frame_word(frame, trap::FRAME_RCX);
     match op {
         SYS_EXIT => {
             without_interrupts(|| {
@@ -428,13 +461,70 @@ pub fn syscall(frame: usize) -> usize {
             });
             switch(frame)
         }
-        SYS_SEND => resolve(frame, ipc::arm_send(slot, message_from_frame(frame))),
-        SYS_RECV => resolve(frame, ipc::arm_recv(slot)),
+        SYS_SEND => resolve(frame, ipc::arm_send(a0 as usize, message_from_frame(frame))),
+        SYS_RECV => recv_dispatch(frame, a0 as usize),
+        SYS_PORT_IN => ret1(frame, crate::dev::port_in(a0 as usize, a1 as u16, a2)),
+        SYS_PORT_OUT => ret0(frame, crate::dev::port_out(a0 as usize, a1 as u16, a2, a3)),
+        SYS_IRQ_BIND => ret0(frame, crate::dev::bind_irq(a0 as usize, a1 as usize)),
+        SYS_DEV_MAP => ret2(frame, crate::dev::map_bar(a0 as usize, a1)),
+        SYS_DMA_ALLOC => ret2(frame, crate::dev::dma_alloc(a0 as usize, a1)),
         _ => {
             write_frame_word(frame, trap::FRAME_RAX, ERR_BAD_OP);
             frame
         }
     }
+}
+
+fn recv_dispatch(frame: usize, slot: usize) -> usize {
+    match ipc::arm_recv(slot) {
+        Ok(ipc::Armed::Deliver(message)) => {
+            write_frame_word(frame, trap::FRAME_RAX, 0);
+            for (position, index) in trap::FRAME_MESSAGE.iter().enumerate() {
+                write_frame_word(frame, *index, message[position]);
+            }
+            frame
+        }
+        Ok(ipc::Armed::Wait) => {
+            write_frame_word(frame, trap::FRAME_RAX, 0);
+            switch(frame)
+        }
+        Err(error) => {
+            write_frame_word(frame, trap::FRAME_RAX, ipc::error_code(error));
+            frame
+        }
+    }
+}
+
+fn ret0(frame: usize, result: Result<(), u64>) -> usize {
+    let code = match result {
+        Ok(()) => 0,
+        Err(code) => code,
+    };
+    write_frame_word(frame, trap::FRAME_RAX, code);
+    frame
+}
+
+fn ret1(frame: usize, result: Result<u64, u64>) -> usize {
+    match result {
+        Ok(value) => {
+            write_frame_word(frame, trap::FRAME_RAX, 0);
+            write_frame_word(frame, trap::FRAME_RSI, value);
+        }
+        Err(code) => write_frame_word(frame, trap::FRAME_RAX, code),
+    }
+    frame
+}
+
+fn ret2(frame: usize, result: Result<(u64, u64), u64>) -> usize {
+    match result {
+        Ok((first, second)) => {
+            write_frame_word(frame, trap::FRAME_RAX, 0);
+            write_frame_word(frame, trap::FRAME_RSI, first);
+            write_frame_word(frame, trap::FRAME_RDX, second);
+        }
+        Err(code) => write_frame_word(frame, trap::FRAME_RAX, code),
+    }
+    frame
 }
 
 fn resolve(frame: usize, armed: Result<(), ipc::IpcError>) -> usize {

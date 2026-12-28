@@ -124,6 +124,10 @@ pub fn map_user_page(virt: u64, frame: PhysAddr, flags: PageTableFlags) {
     tlb::flush_all();
 }
 
+pub fn map_device_page(virt: u64, frame: PhysAddr, flags: PageTableFlags) {
+    map_user_page(virt, frame, flags);
+}
+
 pub fn unmap_page(virt: u64) -> Option<PhysAddr> {
     let i = indexes(virt);
     let p4 = root();

@@ -19,6 +19,7 @@ pub struct Rights(u8);
 impl Rights {
     pub const SEND: Rights = Rights(1);
     pub const RECV: Rights = Rights(2);
+    pub const USE: Rights = Rights(4);
 
     pub const fn union(self, other: Rights) -> Rights {
         Rights(self.0 | other.0)
@@ -37,6 +38,10 @@ impl Rights {
             1 => "send",
             2 => "recv",
             3 => "send|recv",
+            4 => "use",
+            5 => "send|use",
+            6 => "recv|use",
+            7 => "send|recv|use",
             _ => "none",
         }
     }
@@ -45,6 +50,9 @@ impl Rights {
 #[derive(Clone, Copy)]
 pub enum CapObject {
     Endpoint(usize),
+    IOPort(u16, u16),
+    Irq(u8),
+    Device(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +87,38 @@ pub fn create_endpoint() -> Result<usize, IpcError> {
         });
         Ok(slot)
     })
+}
+
+fn grant(object: CapObject) -> Result<usize, IpcError> {
+    without_interrupts(|| {
+        let mut scheduler = SCHEDULER.lock();
+        let current = scheduler.current.as_mut().ok_or(IpcError::NotATask)?;
+        let slot = current
+            .caps
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(current.caps.len());
+        if slot == current.caps.len() {
+            current.caps.push(None);
+        }
+        current.caps[slot] = Some(Capability {
+            object,
+            rights: Rights::USE,
+        });
+        Ok(slot)
+    })
+}
+
+pub fn grant_ioport(base: u16, len: u16) -> Result<usize, IpcError> {
+    grant(CapObject::IOPort(base, len))
+}
+
+pub fn grant_irq(irq: u8) -> Result<usize, IpcError> {
+    grant(CapObject::Irq(irq))
+}
+
+pub fn grant_device(index: usize) -> Result<usize, IpcError> {
+    grant(CapObject::Device(index))
 }
 
 pub fn mint(dst: usize, src: usize, rights: Rights) -> Result<(), IpcError> {
@@ -143,6 +183,11 @@ pub fn error_code(error: IpcError) -> u64 {
     }
 }
 
+pub(super) enum Armed {
+    Deliver(Message),
+    Wait,
+}
+
 pub(super) fn arm_send(slot: usize, message: Message) -> Result<(), IpcError> {
     without_interrupts(|| {
         let mut scheduler = SCHEDULER.lock();
@@ -153,7 +198,9 @@ pub(super) fn arm_send(slot: usize, message: Message) -> Result<(), IpcError> {
             .copied()
             .flatten()
             .ok_or(IpcError::BadSlot)?;
-        let CapObject::Endpoint(index) = cap.object;
+        let CapObject::Endpoint(index) = cap.object else {
+            return Err(IpcError::NoRights);
+        };
         if !cap.rights.contains(Rights::SEND) {
             return Err(IpcError::NoRights);
         }
@@ -163,7 +210,7 @@ pub(super) fn arm_send(slot: usize, message: Message) -> Result<(), IpcError> {
     })
 }
 
-pub(super) fn arm_recv(slot: usize) -> Result<(), IpcError> {
+pub(super) fn arm_recv(slot: usize) -> Result<Armed, IpcError> {
     without_interrupts(|| {
         let mut scheduler = SCHEDULER.lock();
         let current = scheduler.current.as_mut().ok_or(IpcError::NotATask)?;
@@ -173,12 +220,18 @@ pub(super) fn arm_recv(slot: usize) -> Result<(), IpcError> {
             .copied()
             .flatten()
             .ok_or(IpcError::BadSlot)?;
-        let CapObject::Endpoint(index) = cap.object;
+        let CapObject::Endpoint(index) = cap.object else {
+            return Err(IpcError::NoRights);
+        };
         if !cap.rights.contains(Rights::RECV) {
             return Err(IpcError::NoRights);
         }
+        if let Some(message) = crate::dev::take_irq(index) {
+            current.ipc_message = message;
+            return Ok(Armed::Deliver(message));
+        }
         current.ipc_wait = Some((index, ParkKind::Receiver));
-        Ok(())
+        Ok(Armed::Wait)
     })
 }
 
@@ -191,16 +244,17 @@ pub fn send(slot: usize, message: Message) -> Result<(), IpcError> {
 }
 
 pub fn recv(slot: usize) -> Result<Message, IpcError> {
-    let armed = arm_recv(slot);
-    if armed.is_ok() {
-        yield_now();
+    match arm_recv(slot)? {
+        Armed::Deliver(message) => Ok(message),
+        Armed::Wait => {
+            yield_now();
+            let message = without_interrupts(|| {
+                let scheduler = SCHEDULER.lock();
+                scheduler.current.as_ref().map(|task| task.ipc_message)
+            });
+            Ok(message.unwrap_or_default())
+        }
     }
-    armed?;
-    let message = without_interrupts(|| {
-        let scheduler = SCHEDULER.lock();
-        scheduler.current.as_ref().map(|task| task.ipc_message)
-    });
-    Ok(message.unwrap_or_default())
 }
 
 pub fn slots() -> Vec<(usize, &'static str)> {
