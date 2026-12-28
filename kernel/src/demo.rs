@@ -112,72 +112,97 @@ pub fn client() {
 }
 
 pub fn root() {
-    let console = match ipc::create_endpoint() {
-        Ok(slot) => slot,
-        Err(error) => {
-            println!("[root] endpoint failed {:?}", error);
-            return;
-        }
+    let Ok(shell_in) = ipc::create_endpoint() else {
+        println!("[root] endpoint failed");
+        return;
     };
-    let echo = match ipc::create_endpoint() {
-        Ok(slot) => slot,
-        Err(error) => {
-            println!("[root] endpoint failed {:?}", error);
-            return;
-        }
+    let Ok(console) = ipc::create_endpoint() else {
+        println!("[root] endpoint failed");
+        return;
     };
-    if let Err(error) = ipc::mint(2, console, ipc::Rights::RECV) {
-        println!("[root] console cap failed {:?}", error);
+    let Ok(echo) = ipc::create_endpoint() else {
+        println!("[root] endpoint failed");
+        return;
+    };
+    let Ok(ps2_irq) = ipc::create_endpoint() else {
+        println!("[root] endpoint failed");
+        return;
+    };
+    if ipc::mint(11, console, ipc::Rights::RECV).is_err() {
+        println!("[root] console cap failed");
         return;
     }
-    if let Err(error) = ipc::mint(3, echo, ipc::Rights::SEND.union(ipc::Rights::RECV)) {
-        println!("[root] echo cap failed {:?}", error);
+    if ipc::mint(12, echo, ipc::Rights::SEND.union(ipc::Rights::RECV)).is_err() {
+        println!("[root] echo cap failed");
         return;
     }
-    if let Err(error) = ipc::mint(4, console, ipc::Rights::SEND) {
-        println!("[root] console send cap failed {:?}", error);
+    if ipc::mint(13, shell_in, ipc::Rights::RECV).is_err() {
+        println!("[root] shell cap failed");
         return;
     }
-    let Ok(console_cap) = ipc::read_cap(2) else {
-        println!("[root] console cap missing");
+    if ipc::mint(14, shell_in, ipc::Rights::SEND).is_err() {
+        println!("[root] shell send cap failed");
         return;
-    };
-    task::spawn_with_caps(
-        "console",
-        task::Priority::Normal,
-        console_server,
-        vec![(0, console_cap)],
-    );
-    let Ok(echo_cap) = ipc::read_cap(3) else {
-        println!("[root] echo cap missing");
+    }
+    if ipc::mint(15, ps2_irq, ipc::Rights::RECV).is_err() {
+        println!("[root] ps2 irq cap failed");
         return;
-    };
-    task::spawn_with_caps(
-        "echo",
-        task::Priority::Normal,
-        echo_server,
-        vec![(0, echo_cap)],
-    );
-    let Ok(console_send) = ipc::read_cap(4) else {
-        println!("[root] console send cap missing");
+    }
+    if ipc::mint(16, console, ipc::Rights::SEND).is_err() {
+        println!("[root] console send cap failed");
         return;
-    };
-    let Ok(echo_full) = ipc::read_cap(1) else {
-        println!("[root] echo cap missing");
-        return;
-    };
-    match user::spawn(
-        "init",
-        user::INIT_ELF,
-        vec![(0, console_send), (1, echo_full)],
-    ) {
+    }
+    task::spawn_with_caps("shell", task::Priority::Normal, crate::shell::run, sole(13));
+    task::spawn_with_caps("console", task::Priority::Normal, console_server, sole(11));
+    task::spawn_with_caps("echo", task::Priority::Normal, echo_server, sole(12));
+    let ps2_port = ipc::grant_ioport(0x60, 5);
+    let ps2_line = ipc::grant_irq(1);
+    let mut ps2_caps: Vec<(usize, ipc::Capability)> = Vec::new();
+    if let Some(capability) = granted(ps2_port) {
+        ps2_caps.push((0, capability));
+    }
+    if let Some(capability) = granted(ps2_line) {
+        ps2_caps.push((1, capability));
+    }
+    if let Ok(capability) = ipc::read_cap(15) {
+        ps2_caps.push((2, capability));
+    }
+    if let Ok(capability) = ipc::read_cap(14) {
+        ps2_caps.push((3, capability));
+    }
+    if let Ok(capability) = ipc::read_cap(16) {
+        ps2_caps.push((4, capability));
+    }
+    match user::spawn("ps2", user::PS2_ELF, ps2_caps) {
+        Ok(id) => println!("[root] ps2 {} up", id),
+        Err(error) => println!("[root] ps2 failed {}", error),
+    }
+    let mut init_caps: Vec<(usize, ipc::Capability)> = Vec::new();
+    if let Ok(capability) = ipc::read_cap(16) {
+        init_caps.push((0, capability));
+    }
+    if let Ok(capability) = ipc::read_cap(echo) {
+        init_caps.push((1, capability));
+    }
+    match user::spawn("init", user::INIT_ELF, init_caps) {
         Ok(id) => println!("[root] init {} up", id),
         Err(error) => println!("[root] init failed {}", error),
     }
-    let _ = ipc::delete(2);
-    let _ = ipc::delete(3);
-    let _ = ipc::delete(4);
+    for slot in 11..=16 {
+        let _ = ipc::delete(slot);
+    }
     println!("[root] domains seeded");
+}
+
+fn sole(slot: usize) -> Vec<(usize, ipc::Capability)> {
+    match ipc::read_cap(slot) {
+        Ok(capability) => vec![(0, capability)],
+        Err(_) => Vec::new(),
+    }
+}
+
+fn granted(slot: Result<usize, ipc::IpcError>) -> Option<ipc::Capability> {
+    ipc::read_cap(slot.ok()?).ok()
 }
 
 pub fn console_server() {

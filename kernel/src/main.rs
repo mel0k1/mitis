@@ -37,7 +37,6 @@ pub extern "C" fn _start() -> ! {
     memory::init();
     arch::init();
     println!("mitis 0.1.0");
-    task::spawn("shell", task::Priority::Normal, shell::run);
     task::spawn("pulse", task::Priority::High, demo::pulse);
     task::spawn("t1", task::Priority::Normal, demo::ticker_a);
     task::spawn("t2", task::Priority::Normal, demo::ticker_b);

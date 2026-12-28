@@ -1,7 +1,6 @@
-use crate::arch::{keyboard, pit};
+use crate::print;
 use crate::println;
-use crate::task;
-use crate::{arch::cpu, print};
+use crate::task::ipc;
 
 const PROMPT: &str = "mitis> ";
 const HELP: &str = "commands: help, info, tasks, clear, uptime, yield, halt";
@@ -12,29 +11,28 @@ pub fn run() {
     print!("{}", PROMPT);
     let mut line: heapless_line::Line = heapless_line::Line::new();
     loop {
-        if let Some(byte) = keyboard::read_char() {
-            match byte {
-                b'\n' => {
-                    println!();
-                    exec(line.text());
-                    line.clear();
-                    print!("{}", PROMPT);
-                }
-                0x08 => {
-                    if line.pop() {
-                        print!("\x08");
-                    }
-                }
-                byte if byte.is_ascii_graphic() => {
-                    if line.push(byte) {
-                        print!("{}", byte as char);
-                    }
-                }
-                _ => {}
+        let Ok(message) = ipc::recv(0) else {
+            return;
+        };
+        match message[0] as u8 {
+            b'\n' => {
+                println!();
+                exec(line.text());
+                line.clear();
+                print!("{}", PROMPT);
             }
-            continue;
+            0x08 => {
+                if line.pop() {
+                    print!("\x08");
+                }
+            }
+            byte if byte.is_ascii_graphic() => {
+                if line.push(byte) {
+                    print!("{}", byte as char);
+                }
+            }
+            _ => {}
         }
-        task::yield_now();
     }
 }
 
@@ -44,32 +42,32 @@ fn exec(command: &str) {
         "help" => println!("{}", HELP),
         "info" => {
             println!("mitis 0.1.0, x86_64 microkernel in rust");
-            println!("uptime {} ms", pit::uptime_ms());
+            println!("uptime {} ms", crate::arch::pit::uptime_ms());
         }
         "clear" => crate::console::clear(),
-        "uptime" => println!("uptime {} ms", pit::uptime_ms()),
+        "uptime" => println!("uptime {} ms", crate::arch::pit::uptime_ms()),
         "tasks" => {
-            let tasks = task::snapshot();
+            let tasks = crate::task::snapshot();
             println!("[tasks] {} alive", tasks.len());
             for info in tasks {
                 println!(
                     "id {} {} {} {} {} {} ms",
                     info.id,
                     info.name,
-                    task::Domain::name(info.domain),
-                    task::Priority::name(info.priority),
-                    task::State::name(info.state),
+                    crate::task::Domain::name(info.domain),
+                    crate::task::Priority::name(info.priority),
+                    crate::task::State::name(info.state),
                     info.cpu_ms
                 );
             }
         }
         "yield" => {
             println!("[shell] yielding");
-            task::yield_now();
+            crate::task::yield_now();
         }
         "halt" => {
             println!("halting");
-            cpu::halt();
+            crate::arch::cpu::halt();
         }
         other => println!("unknown command \"{}\", try help", other),
     }
