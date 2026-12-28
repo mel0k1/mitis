@@ -4,6 +4,8 @@ use super::yield_now;
 use alloc::vec::Vec;
 use x86_64::instructions::interrupts::without_interrupts;
 
+use crate::xheap;
+
 pub type Message = [u64; 4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +13,7 @@ pub enum IpcError {
     BadSlot,
     NoRights,
     NotATask,
+    NoHandle,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -182,6 +185,7 @@ pub fn error_code(error: IpcError) -> u64 {
         IpcError::BadSlot => 1,
         IpcError::NoRights => 2,
         IpcError::NotATask => 3,
+        IpcError::NoHandle => 6,
     }
 }
 
@@ -191,6 +195,14 @@ pub(super) enum Armed {
 }
 
 pub(super) fn arm_send(slot: usize, message: Message) -> Result<(), IpcError> {
+    arm_send_with_xref(slot, message, None)
+}
+
+pub(super) fn arm_send_with_xref(
+    slot: usize,
+    message: Message,
+    xref: Option<u64>,
+) -> Result<(), IpcError> {
     without_interrupts(|| {
         let mut scheduler = SCHEDULER.lock();
         let current = scheduler.current.as_mut().ok_or(IpcError::NotATask)?;
@@ -207,6 +219,7 @@ pub(super) fn arm_send(slot: usize, message: Message) -> Result<(), IpcError> {
             return Err(IpcError::NoRights);
         }
         current.ipc_message = message;
+        current.xref = xref;
         current.ipc_wait = Some((index, ParkKind::Sender));
         Ok(())
     })
@@ -256,6 +269,32 @@ pub fn recv(slot: usize) -> Result<Message, IpcError> {
             });
             Ok(message.unwrap_or_default())
         }
+    }
+}
+
+pub fn send_rref(slot: usize, rref: xheap::RRef, tag: u64) -> Result<(), IpcError> {
+    let handle = rref.handle();
+    let owner = super::current_id().ok_or(IpcError::NotATask)?;
+    xheap::take(handle, owner).map_err(|_| IpcError::NoHandle)?;
+    match arm_send_with_xref(slot, [tag, handle, 0, 0], Some(handle)) {
+        Ok(()) => {
+            core::mem::forget(rref);
+            yield_now();
+            Ok(())
+        }
+        Err(error) => {
+            let _ = xheap::abandon(handle);
+            core::mem::forget(rref);
+            Err(error)
+        }
+    }
+}
+
+pub fn recv_rref(slot: usize) -> Result<(Message, xheap::RRef), IpcError> {
+    let message = recv(slot)?;
+    match xheap::RRef::from_delivered(message[1]) {
+        Some(rref) => Ok((message, rref)),
+        None => Err(IpcError::NoHandle),
     }
 }
 
