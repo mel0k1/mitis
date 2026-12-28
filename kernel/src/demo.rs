@@ -1,5 +1,6 @@
 use crate::arch::pci;
 use crate::arch::pit;
+use crate::memory::ivm;
 use crate::println;
 use crate::task;
 use crate::task::ipc;
@@ -8,6 +9,7 @@ use crate::xheap;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::hint::spin_loop;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 const ROUNDS: u64 = 3;
 const PULSE_STEP_MS: u64 = 150;
@@ -22,7 +24,12 @@ pub const HOG_PERIOD_TICKS: u64 = 10;
 const HOG_BURN_TICKS: u64 = 8;
 const MCS_ROUNDS: u64 = 3;
 const MCS_SERVE_MS: u64 = 30;
-const SC_REPORT_AT_MS: u64 = 4000;
+const SC_REPORT_AT_MS: u64 = 5200;
+const VM_KERNEL_AT_MS: u64 = 1000;
+const VM_ROUNDS: u64 = 12;
+
+static VMK_DONE: AtomicU64 = AtomicU64::new(0);
+static VMK_ARENA_WAITS: AtomicU64 = AtomicU64::new(0);
 
 pub fn pulse() {
     run("pulse", PULSE_STEP_MS);
@@ -283,6 +290,22 @@ pub fn root() {
         Ok(id) => println!("[root] init {} up", id),
         Err(error) => println!("[root] init failed {}", error),
     }
+    let mut vma_caps: Vec<(usize, ipc::Capability)> = Vec::new();
+    if let Ok(capability) = ipc::read_cap(16) {
+        vma_caps.push((0, capability));
+    }
+    match user::spawn("vma", user::VMA_ELF, vma_caps) {
+        Ok(id) => println!("[root] vma {} up", id),
+        Err(error) => println!("[root] vma failed {}", error),
+    }
+    let mut vmb_caps: Vec<(usize, ipc::Capability)> = Vec::new();
+    if let Ok(capability) = ipc::read_cap(16) {
+        vmb_caps.push((0, capability));
+    }
+    match user::spawn("vmb", user::VMB_ELF, vmb_caps) {
+        Ok(id) => println!("[root] vmb {} up", id),
+        Err(error) => println!("[root] vmb failed {}", error),
+    }
     for slot in 11..=19 {
         let _ = ipc::delete(slot);
     }
@@ -516,6 +539,98 @@ pub fn sc_report() {
                 task::donated_ticks()
             );
         }
+    }
+    loop {
+        task::yield_now();
+    }
+}
+
+pub fn vmk0() {
+    vmk(0);
+}
+
+pub fn vmk1() {
+    vmk(1);
+}
+
+fn vmk(which: u64) {
+    while pit::uptime_ms() < VM_KERNEL_AT_MS + which * 60 {
+        task::yield_now();
+    }
+    if which == 0 {
+        VMK_ARENA_WAITS.store(ivm::stats().lock_waits, Ordering::Relaxed);
+    }
+    ivm::set_stress(4);
+    for round in 0..VM_ROUNDS {
+        let (lo_a, pages_a, lo_b, pages_b) = if round % 2 == 0 {
+            (
+                ivm::BALL_BASE,
+                40u64,
+                ivm::BALL_BASE + 24 * ivm::PAGE,
+                40u64,
+            )
+        } else {
+            (
+                ivm::BALL_BASE + 8 * ivm::PAGE,
+                40u64,
+                ivm::BALL_BASE + 32 * ivm::PAGE,
+                32u64,
+            )
+        };
+        let (lo, pages) = if which == 0 {
+            (lo_a, pages_a)
+        } else {
+            (lo_b, pages_b)
+        };
+        let _ = ivm::unmap(lo, pages);
+        let _ = ivm::map_at(lo, pages, ivm::Kind::Anon);
+    }
+    VMK_DONE.fetch_add(1, Ordering::AcqRel);
+    loop {
+        task::yield_now();
+    }
+}
+
+pub fn vmcheck() {
+    while VMK_DONE.load(Ordering::Acquire) < 2 {
+        task::yield_now();
+    }
+    ivm::set_stress(0);
+    let stats = ivm::stats();
+    println!(
+        "[ivm] ops map {} unmap {} alloc {} query {}",
+        stats.map_ops, stats.unmap_ops, stats.alloc_ops, stats.query_ops
+    );
+    println!(
+        "[ivm] overlap waits {} restarts {} retries {}",
+        stats
+            .lock_waits
+            .saturating_sub(VMK_ARENA_WAITS.load(Ordering::Relaxed)),
+        stats.lock_restarts,
+        stats.claim_retries
+    );
+    println!(
+        "[ivm] arena waits {}",
+        VMK_ARENA_WAITS.load(Ordering::Relaxed)
+    );
+    println!(
+        "[ivm] arenas hits {} misses {}",
+        stats.arena_hits, stats.arena_misses
+    );
+    println!(
+        "[ivm] pages mapped {} freed {}",
+        stats.pages_mapped, stats.pages_freed
+    );
+    match ivm::validate() {
+        Ok(report) => {
+            println!("[ivm] nodes {} validate ok", report.nodes);
+            println!(
+                "[ivm] ball covered {}/{}",
+                report.ball_pages,
+                ivm::BALL_PAGES
+            );
+        }
+        Err(what) => println!("[ivm] validate FAILED {}", what),
     }
     loop {
         task::yield_now();

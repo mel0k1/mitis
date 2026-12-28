@@ -686,6 +686,9 @@ pub const SYS_XWRITE: u64 = 9;
 pub const SYS_XREAD: u64 = 10;
 pub const SYS_XFREE: u64 = 11;
 pub const SYS_XSEND: u64 = 12;
+pub const SYS_VM_MAP: u64 = 13;
+pub const SYS_VM_UNMAP: u64 = 14;
+pub const SYS_VM_QUERY: u64 = 15;
 const ERR_BAD_OP: u64 = 4;
 
 pub fn kill_current(frame: usize) -> usize {
@@ -771,6 +774,9 @@ pub fn syscall(frame: usize) -> usize {
             None => ret0(frame, Err(ipc::error_code(ipc::IpcError::NotATask))),
         },
         SYS_XSEND => xsend(frame, a0 as usize, a1, a2, a3),
+        SYS_VM_MAP => ret1(frame, crate::memory::space::sys_map(a0)),
+        SYS_VM_UNMAP => ret0(frame, crate::memory::space::sys_unmap(a0, a1)),
+        SYS_VM_QUERY => ret1(frame, crate::memory::space::sys_query(a0)),
         _ => {
             write_frame_word(frame, trap::FRAME_RAX, ERR_BAD_OP);
             frame

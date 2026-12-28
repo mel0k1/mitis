@@ -61,6 +61,9 @@ pub extern "C" fn _start() -> ! {
         alloc::vec::Vec::new(),
     );
     task::spawn("sreport", task::Priority::Normal, demo::sc_report);
+    task::spawn("vmk0", task::Priority::Normal, demo::vmk0);
+    task::spawn("vmk1", task::Priority::Normal, demo::vmk1);
+    task::spawn("vmcheck", task::Priority::Normal, demo::vmcheck);
     task::spawn("idle", task::Priority::Idle, demo::idle);
     task::start()
 }
