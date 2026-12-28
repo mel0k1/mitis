@@ -23,9 +23,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 xorriso
       - name: image
         run: make iso
+      - name: disks
+        run: make disks
       - name: smoke
         run: |
-          timeout 90 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -serial stdio -display none -no-reboot -monitor telnet:127.0.0.1:4444,server,nowait > serial.log 2>&1 &
+          timeout 90 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -drive file=dist/nvme.raw,format=raw,if=none,id=nvme0 -device nvme,drive=nvme0,serial=mitis01 -drive file=dist/ata.raw,format=raw,if=none,id=ata0 -device isa-ide,id=atactl -device ide-hd,drive=ata0,bus=atactl.0,unit=0 -serial stdio -display none -no-reboot -monitor telnet:127.0.0.1:4444,server,nowait > serial.log 2>&1 &
           QPID=$!
           sleep 15
           exec 3<>/dev/tcp/127.0.0.1/4444
@@ -41,8 +43,8 @@ jobs:
           grep -q "\[t1\] done" serial.log
           grep -q "\[t2\] done" serial.log
           grep -q "\[t1\] 2" serial.log
-          grep -q "\[tasks\] 8 alive" serial.log
-          grep -q "id 1 shell kernel normal ready" serial.log
+          grep -q "\[tasks\] 1[23] alive" serial.log
+          grep -q "shell kernel normal blocked" serial.log
           grep -q "\[server\] cap 0 send|recv" serial.log
           grep -q "\[client\] cap 0 send" serial.log
           grep -q "\[client\] recv denied as expected" serial.log
@@ -57,6 +59,13 @@ jobs:
           grep -q "\[echo\] round 4" serial.log
           grep -q "\[console\] 4" serial.log
           grep -q "\[console\] userspace ok" serial.log
+          grep -q "\[pci\] [0-9]" serial.log
+          grep -q "\[fault\] rebel killed" serial.log
+          grep -q "\[nvme\] ready" serial.log
+          grep -q "\[console\] mitis-nvme-block0" serial.log
+          grep -q "\[blktest\] lba1 zero" serial.log
+          grep -q "\[blktest\] nvme ok" serial.log
+          grep -q "mitis-ata-block0" serial.log
       - name: artifacts
         if: always()
         uses: actions/upload-artifact@v4
