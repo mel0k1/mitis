@@ -15,7 +15,7 @@ use ipc::Message;
 const PRIORITY_LEVELS: usize = 3;
 const SLICE_TICKS: u64 = 5;
 const STACK_SIZE: usize = 64 * 1024;
-const FRAME_QWORDS: usize = 21;
+const FRAME_QWORDS: usize = 22;
 const FRAME_SIZE: usize = FRAME_QWORDS * 8;
 const INITIAL_RFLAGS: u64 = 0x202;
 
@@ -223,11 +223,11 @@ fn synth_frame(stack: &mut [u8]) -> usize {
     let frame = top - FRAME_SIZE;
     let offset = frame - base;
     let mut words = [0u64; FRAME_QWORDS];
-    words[16] = task_entry as *const () as usize as u64;
-    words[17] = u64::from(gdt::kernel_code());
-    words[18] = INITIAL_RFLAGS;
-    words[19] = frame as u64;
-    words[20] = u64::from(gdt::kernel_data());
+    words[17] = task_entry as *const () as usize as u64;
+    words[18] = u64::from(gdt::kernel_code());
+    words[19] = INITIAL_RFLAGS;
+    words[20] = frame as u64;
+    words[21] = u64::from(gdt::kernel_data());
     for (index, word) in words.iter().enumerate() {
         let slot = offset + index * 8;
         stack[slot..slot + 8].copy_from_slice(&word.to_ne_bytes());
@@ -241,11 +241,11 @@ fn synth_user_frame(stack: &mut [u8], entry: usize, stack_top: usize) -> usize {
     let frame = top - FRAME_SIZE;
     let offset = frame - base;
     let mut words = [0u64; FRAME_QWORDS];
-    words[16] = entry as u64;
-    words[17] = u64::from(gdt::user_code());
-    words[18] = INITIAL_RFLAGS;
-    words[19] = stack_top as u64;
-    words[20] = u64::from(gdt::user_data());
+    words[17] = entry as u64;
+    words[18] = u64::from(gdt::user_code());
+    words[19] = INITIAL_RFLAGS;
+    words[20] = stack_top as u64;
+    words[21] = u64::from(gdt::user_data());
     for (index, word) in words.iter().enumerate() {
         let slot = offset + index * 8;
         stack[slot..slot + 8].copy_from_slice(&word.to_ne_bytes());
@@ -398,6 +398,23 @@ pub const SYS_EXIT: u64 = 0;
 pub const SYS_SEND: u64 = 1;
 pub const SYS_RECV: u64 = 2;
 const ERR_BAD_OP: u64 = 4;
+
+pub fn kill_current(frame: usize) -> usize {
+    let name = without_interrupts(|| {
+        let mut scheduler = SCHEDULER.lock();
+        match scheduler.current.as_mut() {
+            Some(task) => {
+                task.state = State::Finished;
+                Some(task.name)
+            }
+            None => None,
+        }
+    });
+    if let Some(name) = name {
+        println!("[fault] {} killed", name);
+    }
+    switch(frame)
+}
 
 pub fn syscall(frame: usize) -> usize {
     let op = frame_word(frame, trap::FRAME_RAX);

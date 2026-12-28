@@ -1,4 +1,4 @@
-use crate::arch::{cpu, keyboard, pic};
+use crate::arch::{cpu, pic};
 use crate::println;
 use crate::task;
 
@@ -6,15 +6,24 @@ pub const TIMER_VECTOR: u8 = 0x20;
 pub const KEYBOARD_VECTOR: u8 = 0x21;
 pub const YIELD_VECTOR: u8 = 0x81;
 pub const SYS_VECTOR: u8 = 0x80;
+pub const INVALID_OPCODE_VECTOR: u8 = 0x06;
+pub const GP_FAULT_VECTOR: u8 = 0x0d;
+pub const PAGE_FAULT_VECTOR: u8 = 0x0e;
 
 pub const FRAME_RAX: usize = 14;
 pub const FRAME_RDI: usize = 9;
+pub const FRAME_RSI: usize = 10;
+pub const FRAME_RDX: usize = 11;
+pub const FRAME_RCX: usize = 12;
 pub const FRAME_MESSAGE: [usize; 4] = [10, 11, 12, 7];
 
 const TIMER_CODE: u64 = TIMER_VECTOR as u64;
 const KEYBOARD_CODE: u64 = KEYBOARD_VECTOR as u64;
 const YIELD_CODE: u64 = YIELD_VECTOR as u64;
 const SYS_CODE: u64 = SYS_VECTOR as u64;
+const INVALID_OPCODE_CODE: u64 = INVALID_OPCODE_VECTOR as u64;
+const GP_FAULT_CODE: u64 = GP_FAULT_VECTOR as u64;
+const PAGE_FAULT_CODE: u64 = PAGE_FAULT_VECTOR as u64;
 
 #[repr(C)]
 struct Frame {
@@ -34,6 +43,7 @@ struct Frame {
     rbx: u64,
     rax: u64,
     vector: u64,
+    error: u64,
     rip: u64,
     cs: u64,
     rflags: u64,
@@ -47,21 +57,41 @@ core::arch::global_asm!(
     ".globl trap_timer",
     "trap_timer:",
     "    push {timer_vector}",
+    "    push 0",
     "    jmp trap_common",
     ".p2align 4",
     ".globl trap_keyboard",
     "trap_keyboard:",
     "    push {keyboard_vector}",
+    "    push 0",
     "    jmp trap_common",
     ".p2align 4",
     ".globl trap_yield",
     "trap_yield:",
     "    push {yield_vector}",
+    "    push 0",
     "    jmp trap_common",
     ".p2align 4",
     ".globl trap_syscall",
     "trap_syscall:",
     "    push {syscall_vector}",
+    "    push 0",
+    "    jmp trap_common",
+    ".p2align 4",
+    ".globl trap_invalid_opcode",
+    "trap_invalid_opcode:",
+    "    push {invalid_opcode_vector}",
+    "    push 0",
+    "    jmp trap_common",
+    ".p2align 4",
+    ".globl trap_general_protection",
+    "trap_general_protection:",
+    "    push {gp_fault_vector}",
+    "    jmp trap_common",
+    ".p2align 4",
+    ".globl trap_page_fault",
+    "trap_page_fault:",
+    "    push {page_fault_vector}",
     "    jmp trap_common",
     ".p2align 4",
     "trap_common:",
@@ -99,7 +129,7 @@ core::arch::global_asm!(
     "    pop rcx",
     "    pop rbx",
     "    pop rax",
-    "    add rsp, 8",
+    "    add rsp, 16",
     "    iretq",
     ".p2align 4",
     ".globl enter_task",
@@ -120,12 +150,15 @@ core::arch::global_asm!(
     "    pop rcx",
     "    pop rbx",
     "    pop rax",
-    "    add rsp, 8",
+    "    add rsp, 16",
     "    iretq",
     timer_vector = const TIMER_VECTOR,
     keyboard_vector = const KEYBOARD_VECTOR,
     yield_vector = const YIELD_VECTOR,
     syscall_vector = const SYS_VECTOR,
+    invalid_opcode_vector = const INVALID_OPCODE_VECTOR,
+    gp_fault_vector = const GP_FAULT_VECTOR,
+    page_fault_vector = const PAGE_FAULT_VECTOR,
 );
 
 unsafe extern "C" {
@@ -141,16 +174,31 @@ extern "C" fn dispatch(frame_ptr: *mut Frame) -> usize {
             task::tick(frame_ptr as usize)
         }
         KEYBOARD_CODE => {
-            keyboard::on_irq();
             pic::end_of_interrupt(1);
             frame_ptr as usize
         }
         YIELD_CODE => task::switch(frame_ptr as usize),
         SYS_CODE => task::syscall(frame_ptr as usize),
+        INVALID_OPCODE_CODE => kill(frame, "invalid opcode", frame_ptr as usize),
+        GP_FAULT_CODE => kill(frame, "general protection", frame_ptr as usize),
+        PAGE_FAULT_CODE => kill(frame, "page fault", frame_ptr as usize),
         other => {
             println!("[trap] unexpected vector {:#x} at {:#x}", other, frame.rip);
             cpu::halt()
         }
+    }
+}
+
+fn kill(frame: &mut Frame, kind: &str, frame_ptr: usize) -> usize {
+    if frame.cs & 3 == 3 {
+        println!(
+            "[fault] {} at {:#x} error {:#x}",
+            kind, frame.rip, frame.error
+        );
+        task::kill_current(frame_ptr)
+    } else {
+        println!("[fault] kernel {} at {:#x}", kind, frame.rip);
+        cpu::halt()
     }
 }
 
