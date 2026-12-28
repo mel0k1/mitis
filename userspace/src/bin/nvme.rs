@@ -31,7 +31,6 @@ const READY_SPINS: u64 = 20_000_000;
 const COMPLETION_SPINS: u64 = 20_000_000;
 
 const ERR_TIMEOUT: u64 = 1;
-const ERR_STATUS: u64 = 2;
 const ERR_OP: u64 = 3;
 
 struct Mmio {
@@ -44,10 +43,6 @@ impl Mmio {
         mmio_read32(self.base + offset)
     }
 
-    fn read64(&self, offset: u64) -> u64 {
-        mmio_read64(self.base + offset)
-    }
-
     fn write32(&self, offset: u64, value: u32) {
         mmio_write32(self.base + offset, value);
     }
@@ -57,11 +52,11 @@ impl Mmio {
     }
 
     fn sq_bell(&self, qid: u64) -> u64 {
-        DOORBELLS + ((2 * qid) << self.dstrd)
+        DOORBELLS + ((2 * qid) << (self.dstrd + 2))
     }
 
     fn cq_bell(&self, qid: u64) -> u64 {
-        DOORBELLS + (((2 * qid) + 1) << self.dstrd)
+        DOORBELLS + (((2 * qid) + 1) << (self.dstrd + 2))
     }
 
     fn ready(&self) -> bool {
@@ -95,9 +90,11 @@ impl Sq {
 }
 
 impl Cq {
-    fn wait(&mut self, mmio: &Mmio, qid: u64) -> Result<(), u64> {
+    fn wait(&mut self, mmio: &Mmio, qid: u64) -> Result<(), (u64, u64)> {
         for _ in 0..COMPLETION_SPINS {
-            let dword3 = dma_read_u64(self.va, self.head * CQE_QWORDS + 1) >> 32;
+            let word0 = dma_read_u64(self.va, self.head * CQE_QWORDS);
+            let word1 = dma_read_u64(self.va, self.head * CQE_QWORDS + 1);
+            let dword3 = word1 >> 32;
             if (dword3 >> 16) & 1 == u64::from(self.phase) {
                 let status = (dword3 >> 17) & 0x3ff;
                 self.head = (self.head + 1) % QUEUE_ENTRIES as usize;
@@ -106,27 +103,27 @@ impl Cq {
                 }
                 mmio.write32(mmio.cq_bell(qid), self.head as u32);
                 if status != 0 {
-                    return Err(ERR_STATUS);
+                    return Err((word0, dword3));
                 }
                 return Ok(());
             }
         }
-        Err(ERR_TIMEOUT)
+        Err((ERR_TIMEOUT, 0))
     }
 }
 
-fn admin_entry(cdw0: u32, cid: u16, prp1: u64, cdw10: u32, cdw11: u32) -> [u64; ENTRY_QWORDS] {
+fn admin_entry(cdw0: u32, cid: u16, prp1: u64, cdw10: u64, cdw11: u64) -> [u64; ENTRY_QWORDS] {
     let mut entry = [0u64; ENTRY_QWORDS];
     entry[0] = u64::from(cdw0 | (u32::from(cid) << 16));
-    entry[2] = prp1;
-    entry[5] = u64::from(cdw10) | (u64::from(cdw11) << 32);
+    entry[3] = prp1;
+    entry[5] = cdw10 | (cdw11 << 32);
     entry
 }
 
 fn read_entry(cid: u16, lba: u64, prp1: u64) -> [u64; ENTRY_QWORDS] {
     let mut entry = [0u64; ENTRY_QWORDS];
     entry[0] = u64::from(IO_READ | (u32::from(cid) << 16)) | (1 << 32);
-    entry[2] = prp1;
+    entry[3] = prp1;
     entry[5] = lba;
     entry[6] = 0;
     entry
@@ -184,6 +181,19 @@ fn main() {
             return;
         }
     };
+    let cc = mmio.read32(CC);
+    if cc & 1 == 1 {
+        mmio.write32(CC, cc & !1);
+        for _ in 0..READY_SPINS {
+            if mmio.read32(CSTS) & 1 == 0 {
+                break;
+            }
+        }
+        if mmio.read32(CSTS) & 1 == 1 {
+            console_line(CONSOLE, "[nvme] shutdown stuck");
+            return;
+        }
+    }
     mmio.write64(ASQ, admin_sq_phys);
     mmio.write64(ACQ, admin_cq_phys);
     mmio.write32(
@@ -209,13 +219,13 @@ fn main() {
         head: 0,
         phase: 1,
     };
-    let queue_dwords: u32 = (QUEUE_ENTRIES - 1) as u32;
+    let queue_dwords: u64 = QUEUE_ENTRIES - 1;
     admin_sq.write_entry(&admin_entry(
         CREATE_IO_CQ,
         1,
         io_cq_phys,
-        1 | (1 << 16),
-        queue_dwords << 16,
+        1 | (queue_dwords << 16),
+        1,
     ));
     admin_sq.ring(&mmio, 0);
     if admin_cq.wait(&mmio, 0).is_err() {
@@ -226,8 +236,8 @@ fn main() {
         CREATE_IO_SQ,
         2,
         io_sq_phys,
-        1 | (1 << 16),
         1 | (queue_dwords << 16),
+        1 | (1 << 16),
     ));
     admin_sq.ring(&mmio, 0);
     if admin_cq.wait(&mmio, 0).is_err() {
@@ -250,7 +260,7 @@ fn main() {
             return;
         };
         if message[0] != 1 {
-            let _ = sys_send(SVC, [ERR_OP, 0, 0, 0]);
+            let _ = sys_send(SVC, [ERR_OP, message[0], 0, 0]);
             continue;
         }
         let lba = message[1];
@@ -261,8 +271,13 @@ fn main() {
             Ok(()) => {
                 let _ = sys_send(SVC, [0, data_va, 0, 0]);
             }
-            Err(code) => {
-                let _ = sys_send(SVC, [code, 0, 0, 0]);
+            Err((word0, dword3)) => {
+                let code = if dword3 == 0 {
+                    ERR_TIMEOUT
+                } else {
+                    (dword3 >> 17) & 0x3ff
+                };
+                let _ = sys_send(SVC, [code, word0, dword3, 0]);
             }
         }
     }
