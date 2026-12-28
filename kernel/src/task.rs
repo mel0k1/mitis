@@ -331,6 +331,7 @@ pub fn switch(frame: usize) -> usize {
                     .expect("missing endpoint");
                 if let Some(sender) = slot.senders.pop_front() {
                     current.ipc_message = sender.ipc_message;
+                    deliver_ipc_frame(&current);
                     wake(sender, &mut scheduler.ready);
                     requeue(current, &mut scheduler.ready);
                 } else {
@@ -357,15 +358,20 @@ fn requeue(mut task: Task, ready: &mut [VecDeque<Task>; PRIORITY_LEVELS]) {
 }
 
 fn wake(mut task: Task, ready: &mut [VecDeque<Task>; PRIORITY_LEVELS]) {
-    if task.domain == Domain::User {
-        for (slot, index) in trap::FRAME_MESSAGE.iter().enumerate() {
-            write_frame_word(task.frame, *index, task.ipc_message[slot]);
-        }
-    }
+    deliver_ipc_frame(&task);
     task.state = State::Ready;
     task.slice_used = 0;
     let priority = task.priority;
     ready[priority as usize].push_back(task);
+}
+
+fn deliver_ipc_frame(task: &Task) {
+    if task.domain != Domain::User {
+        return;
+    }
+    for (slot, index) in trap::FRAME_MESSAGE.iter().enumerate() {
+        write_frame_word(task.frame, *index, task.ipc_message[slot]);
+    }
 }
 
 fn write_frame_word(frame: usize, index: usize, word: u64) {
