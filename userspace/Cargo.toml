@@ -3,4 +3,44 @@ name = "userspace"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "init"
+path = "src/bin/init.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "ps2"
+path = "src/bin/ps2.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "ata"
+path = "src/bin/ata.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "nvme"
+path = "src/bin/nvme.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "blktest"
+path = "src/bin/blktest.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "rebel"
+path = "src/bin/rebel.rs"
+test = false
+bench = false
+
 [dependencies]
