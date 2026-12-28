@@ -45,7 +45,7 @@ jobs:
           data = open('serial.log','rb').read()
           checks = [
             'mitis 0.1.0', B+'paging] self-test ok', 'mitis>', B+'pulse] done',
-            B+'t1] done', B+'t2] done', B+'t1] 2', B+'tasks] 1[78] alive',
+            B+'t1] done', B+'t2] done', B+'t1] 2', B+'tasks] 2[01] alive',
             'shell kernel normal blocked', B+'server] cap 0 send|recv',
             B+'client] cap 0 send', B+'client] recv denied as expected',
             B+'client] alien slot denied as expected', 'server kernel normal blocked',
@@ -59,6 +59,10 @@ jobs:
             B+'hog] done', B+'mcs] passive serve 3', B+'mcs] client done',
             B+'mcs] passive cpu [0-9]+ ms donated [1-9]',
             B+'mcs] hog cpu [0-9]+ ms throttled [1-9]', 'refills [1-9]',
+            B+'ivm] self-test ok', B+'root] vma', B+'root] vmb',
+            B+'console] vma arena ok', B+'console] vmb arena ok',
+            B+'ivm] overlap waits [1-9]', B+'ivm] arena waits 0',
+            B+'ivm] nodes [1-9]+ validate ok', B+'ivm] ball covered 64/64',
           ]
           missing = []
           for c in checks:
@@ -69,6 +73,10 @@ jobs:
           hog = data.find((B+'hog] done').encode())
           if t2 == -1 or hog == -1 or hog <= t2:
               missing.append('order t2 done before hog done')
+          nodes = data.find((B+'ivm] nodes').encode())
+          donated = data.find('donated'.encode())
+          if nodes == -1 or donated == -1 or nodes >= donated:
+              missing.append('order ivm report before sreport donated')
           print('serial bytes', len(data))
           if missing:
               print('MISSING MARKERS:')
