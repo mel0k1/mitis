@@ -27,7 +27,7 @@ jobs:
         run: make disks
       - name: smoke
         run: |
-          timeout --kill-after=5 --signal=TERM 80 qemu-system-x86_64 -M q35 -m 512M -cdrom dist/mitis.iso -drive file=dist/nvme.raw,format=raw,if=none,id=nvme0 -device nvme,drive=nvme0,serial=mitis01 -drive file=dist/ata.raw,format=raw,if=none,id=ata0 -device isa-ide,id=atactl -device ide-hd,drive=ata0,bus=atactl.0,unit=0 -serial file:serial.log -display none -no-reboot -monitor telnet:127.0.0.1:4444,server,nowait &
+          timeout --kill-after=5 --signal=TERM 80 qemu-system-x86_64 -M q35 -m 512M -smp 4 -cdrom dist/mitis.iso -drive file=dist/nvme.raw,format=raw,if=none,id=nvme0 -device nvme,drive=nvme0,serial=mitis01 -drive file=dist/ata.raw,format=raw,if=none,id=ata0 -device isa-ide,id=atactl -device ide-hd,drive=ata0,bus=atactl.0,unit=0 -serial file:serial.log -display none -no-reboot -monitor telnet:127.0.0.1:4444,server,nowait &
           QPID=$!
           for i in $(seq 1 60); do
             if grep -q "donated" serial.log 2>/dev/null && grep -q "ownership enforced" serial.log 2>/dev/null; then break; fi
@@ -63,6 +63,11 @@ jobs:
             B+'console] vma arena ok', B+'console] vmb arena ok',
             B+'ivm] overlap waits [1-9]', B+'ivm] arena waits 0',
             B+'ivm] nodes [1-9]+ validate ok', B+'ivm] ball covered 64/64',
+            B+'smp] ap [0-9]+ up', B+'smp] [1-9] aps ready',
+            B+'smp] jobs [1-9]+/[1-9]+ done', B+'smp] counter [1-9]+ ok',
+            B+'smp] per-ap counters ok', B+'smp] ap [0-9]+ parked', B+'smp] online [1-9]+ cpus',
+            B+'nfetch] summary ok', B+'nfetch] cpus [1-9]+',
+            B+'nfetch] memory [1-9]+',
           ]
           missing = []
           for c in checks:

@@ -3,7 +3,7 @@ use crate::println;
 use crate::task::ipc;
 
 const PROMPT: &str = "mitis> ";
-const HELP: &str = "commands: help, info, tasks, clear, uptime, yield, halt";
+const HELP: &str = "commands: help, info, nfetch, tasks, clear, uptime, yield, halt";
 
 pub fn run() {
     println!();
@@ -44,6 +44,7 @@ fn exec(command: &str) {
             println!("mitis 0.1.0, x86_64 microkernel in rust");
             println!("uptime {} ms", crate::arch::pit::uptime_ms());
         }
+        "nfetch" => crate::nfetch::run(),
         "clear" => crate::console::clear(),
         "uptime" => println!("uptime {} ms", crate::arch::pit::uptime_ms()),
         "tasks" => {

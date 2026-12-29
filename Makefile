@@ -45,7 +45,7 @@ dist/ata.raw:
 disks: dist/nvme.raw dist/ata.raw
 
 run: iso disks
-	qemu-system-x86_64 -M q35 -m 512M -cdrom $(ISO) -drive file=dist/nvme.raw,format=raw,if=none,id=nvme0 -device nvme,drive=nvme0,serial=mitis01 -drive file=dist/ata.raw,format=raw,if=none,id=ata0 -device isa-ide,id=atactl -device ide-hd,drive=ata0,bus=atactl.0,unit=0 -serial stdio -display none
+	qemu-system-x86_64 -M q35 -m 512M -smp 4 -cdrom $(ISO) -drive file=dist/nvme.raw,format=raw,if=none,id=nvme0 -device nvme,drive=nvme0,serial=mitis01 -drive file=dist/ata.raw,format=raw,if=none,id=ata0 -device isa-ide,id=atactl -device ide-hd,drive=ata0,bus=atactl.0,unit=0 -serial stdio -display none
 
 clean:
 	rm -rf build dist

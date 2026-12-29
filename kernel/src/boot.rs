@@ -2,9 +2,10 @@ use limine::{
     BaseRevision,
     memory_map::EntryType,
     request::{
-        FramebufferRequest, HhdmRequest, MemoryMapRequest, RequestsEndMarker, RequestsStartMarker,
-        StackSizeRequest,
+        FramebufferRequest, HhdmRequest, MemoryMapRequest, MpRequest, RequestsEndMarker,
+        RequestsStartMarker, StackSizeRequest,
     },
+    response::MpResponse,
 };
 use spin::Once;
 
@@ -35,6 +36,10 @@ static MEMORY_MAP_REQUEST: MemoryMapRequest = MemoryMapRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
 static FRAMEBUFFER_REQUEST: FramebufferRequest = FramebufferRequest::new();
+
+#[used]
+#[unsafe(link_section = ".requests")]
+static SMP_REQUEST: MpRequest = MpRequest::new();
 
 pub const MAX_REGIONS: usize = 32;
 
@@ -129,4 +134,8 @@ pub fn init() {
 
 pub fn info() -> &'static BootInfo {
     INFO.get().expect("boot info was not collected")
+}
+
+pub fn smp_response() -> Option<&'static MpResponse> {
+    SMP_REQUEST.get_response()
 }

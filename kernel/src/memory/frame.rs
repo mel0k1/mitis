@@ -79,3 +79,34 @@ pub fn alloc_huge_frame() -> Option<PhysAddr> {
         .take(HUGE_PAGE_SIZE, HUGE_PAGE_SIZE)
         .map(PhysAddr::new)
 }
+
+pub fn usable_bytes() -> u64 {
+    let allocator = FRAMES.lock();
+    let mut total = 0u64;
+    for (base, end) in allocator.regions.iter().take(allocator.count) {
+        total += end - base;
+    }
+    total
+}
+
+pub fn usable_mib() -> u64 {
+    usable_bytes() / (1024 * 1024)
+}
+
+pub fn free_frames() -> usize {
+    let freed = FREE_FRAMES.lock().len();
+    let allocator = FRAMES.lock();
+    let mut remaining = 0usize;
+    for index in allocator.current..allocator.count {
+        let (base, end) = allocator.regions[index];
+        let cursor = if index == allocator.current {
+            allocator.next.max(base)
+        } else {
+            base
+        };
+        if end > cursor {
+            remaining += ((end - cursor) / PAGE_SIZE) as usize;
+        }
+    }
+    freed + remaining
+}

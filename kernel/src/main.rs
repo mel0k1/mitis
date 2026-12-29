@@ -11,7 +11,9 @@ mod demo;
 mod dev;
 mod font;
 mod memory;
+mod nfetch;
 mod shell;
+mod smp;
 mod task;
 mod user;
 mod xheap;
@@ -39,6 +41,7 @@ pub extern "C" fn _start() -> ! {
     xheap::init();
     arch::init();
     println!("mitis 0.1.0");
+    smp::init();
     task::spawn("pulse", task::Priority::High, demo::pulse);
     task::spawn("t1", task::Priority::Normal, demo::ticker_a);
     task::spawn("t2", task::Priority::Normal, demo::ticker_b);
@@ -64,6 +67,8 @@ pub extern "C" fn _start() -> ! {
     task::spawn("vmk0", task::Priority::Normal, demo::vmk0);
     task::spawn("vmk1", task::Priority::Normal, demo::vmk1);
     task::spawn("vmcheck", task::Priority::Normal, demo::vmcheck);
+    task::spawn("smpd", task::Priority::Normal, smp::demo);
+    task::spawn("nfd", task::Priority::Normal, nfetch::demo);
     task::spawn("idle", task::Priority::Idle, demo::idle);
     task::start()
 }
