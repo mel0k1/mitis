@@ -43,12 +43,16 @@ pub fn run() {
         println!("{}", line.trim_end());
     }
     println!(
-        "[nfetch] summary ok cpus {} uptime {} s memory {} MiB frames {} free",
+        "[nfetch] cpus {} uptime {} s",
         smp::online_cpus(),
-        pit::uptime_ms() / 1000,
+        pit::uptime_ms() / 1000
+    );
+    println!(
+        "[nfetch] memory {} MiB frames {} free",
         frame::usable_mib(),
         frame::free_frames()
     );
+    println!("[nfetch] summary ok");
 }
 
 fn info_rows() -> Vec<String> {
