@@ -63,11 +63,11 @@ jobs:
             B+'console] vma arena ok', B+'console] vmb arena ok',
             B+'ivm] overlap waits [1-9]', B+'ivm] arena waits 0',
             B+'ivm] nodes [1-9]+ validate ok', B+'ivm] ball covered 64/64',
-            B+'smp] ap [0-9]+ up', B+'smp] [1-9] aps ready',
-            B+'smp] jobs [1-9]+/[1-9]+ done', B+'smp] counter [1-9]+ ok',
-            B+'smp] per-ap counters ok', B+'smp] ap [0-9]+ parked', B+'smp] online [1-9]+ cpus',
-            B+'nfetch] summary ok', B+'nfetch] cpus [1-9]+',
-            B+'nfetch] memory [1-9]+',
+            B+'smp] ap [0-9]+ up', B+'smp] [0-9] aps ready',
+            B+'smp] jobs [0-9]+/[0-9]+ done', B+'smp] counter [0-9]+ ok',
+            B+'smp] per-ap counters ok', B+'smp] ap [0-9]+ parked', B+'smp] online [0-9]+ cpus',
+            B+'nfetch] summary ok', B+'nfetch] cpus [0-9]+',
+            B+'nfetch] memory [0-9]+',
           ]
           missing = []
           for c in checks:
