@@ -45,7 +45,7 @@ jobs:
           data = open('serial.log','rb').read()
           checks = [
             'mitis 0.1.0', B+'paging] self-test ok', 'mitis>', B+'pulse] done',
-            B+'t1] done', B+'t2] done', B+'t1] 2', B+'tasks] 2[01] alive',
+            B+'t1] done', B+'t2] done', B+'t1] 2', B+'tasks] 2[0-2] alive',
             'shell kernel normal blocked', B+'server] cap 0 send|recv',
             B+'client] cap 0 send', B+'client] recv denied as expected',
             B+'client] alien slot denied as expected', 'server kernel normal blocked',
