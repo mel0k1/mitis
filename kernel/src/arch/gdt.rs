@@ -1,7 +1,7 @@
 use core::cell::UnsafeCell;
 use spin::Once;
 use x86_64::VirtAddr;
-use x86_64::instructions::tables::load_tss;
+use x86_64::instructions::tables::{load_tss, sgdt};
 use x86_64::registers::segmentation::{CS, DS, ES, FS, GS, SS, Segment};
 use x86_64::structures::gdt::{Descriptor, GlobalDescriptorTable, SegmentSelector};
 use x86_64::structures::tss::TaskStateSegment;
@@ -60,6 +60,17 @@ pub fn set_privilege_stack(top: u64) {
     tss_mut().privilege_stack_table[0] = VirtAddr::new(top);
 }
 
+fn clear_tss_busy_bit(selector: SegmentSelector) {
+    let pointer = sgdt();
+    let base = pointer.base.as_u64();
+    let offset = u64::from(u32::from(selector.0) & 0xf8);
+    let descriptor = (base + offset) as *mut u64;
+    unsafe {
+        let raw = descriptor.read_volatile();
+        descriptor.write_volatile(raw & !(1u64 << 41));
+    }
+}
+
 pub fn init() {
     tss_mut().interrupt_stack_table[0] = VirtAddr::from_ptr(&IST_STACK) + IST_SIZE as u64;
     let (gdt, selectors) = GDT.call_once(|| {
@@ -88,6 +99,7 @@ pub fn init() {
         FS::set_reg(selectors.data);
         GS::set_reg(selectors.data);
         SS::set_reg(selectors.data);
+        clear_tss_busy_bit(selectors.tss);
         load_tss(selectors.tss);
     }
 }
